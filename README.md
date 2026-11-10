@@ -13,12 +13,15 @@
 :: 1. 构建（无需 CMake / vcpkg，MSVC 直编，third_party 已内置 nlohmann/json）
 build.bat
 
-:: 2. 运行（三个产物都在 build\ 下）
+:: 2. 运行（产物都在 build\ 下）
 cd build
-huangpu_sim.exe        REM 游戏本體（控制台垂直切片）
+huangpu_gui.exe        REM 图形版游戏本体（SFML，推荐从这里开始）
+huangpu_sim.exe        REM 控制台垂直切片（保留做回归测试）
 huangpu_simulate.exe   REM headless 模拟器（不开窗口直接跑批）
-huangpu_tests.exe      REM 规则测试（33 项断言）
+huangpu_tests.exe      REM 规则测试（111 项断言）
 ```
+
+> `build.bat` 会自动找 `D:\cpp_project\SFML-3.1.0`；机器上没有 SFML 时会跳过 `huangpu_gui.exe`，其余目标照常构建。
 
 也可以用 CMake（组员用 IDE / 其它机器时）：
 
@@ -27,12 +30,18 @@ cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
 
+CMake 会同时生成 4 个目标；**图形版 `huangpu_gui` 是默认启动项**（Visual Studio 里按 F5 直接开窗口），控制台版 `huangpu_sim` 仍保留用于回归测试。若 SFML 不在默认路径：
+
+```bat
+cmake -S . -B build -A x64 -DSFML_ROOT="D:/你的路径/SFML-3.1.0"
+```
+
 ## 图形界面（SFML 3.1，组员 E）
 
 游戏逻辑层与界面层完全分离，`gui/` 用 SFML 3.1 重写界面，**逻辑代码零改动**。
 
 - **直接可玩**：`dist/gui-demo-win64/huangpu_gui.exe`（Windows x64，双击运行，已附带 SFML DLL 与 `data/`，见该目录 `运行说明.txt`）
-- **源码构建**：`gui/`（`main_gui.cpp` + `CMakeLists.txt`，构建方法见 `gui/README.md`）
+- **源码构建**：`gui/`（`main_gui.cpp` + `CMakeLists.txt`，构建方法见 `gui/README.md`；仓库根 CMake 也已内置这个目标）
 - **教程**：`docs/SFML图形界面教程.md`（从最小窗口到完整可玩界面的 14 节教程 + 排错手册）
 - **代码导读**：`docs/代码导读-给C++新手.md`（逐文件导读、调用链追踪、改动速查）
 

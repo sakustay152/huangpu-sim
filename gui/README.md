@@ -33,6 +33,10 @@ cmake --build build
 build\huangpu_gui.exe
 ```
 
+> **更省事的做法**：仓库根目录的 `CMakeLists.txt` 已经内置了 `huangpu_gui` 目标，直接
+> `cmake -S . -B build -A x64 && cmake --build build --config Release`（在 `protect_s/` 下执行）就会同时生成图形版和控制台版，并且图形版是 Visual Studio 的默认启动项。
+> 根目录构建时输出在 `build/Release/huangpu_gui.exe`（NMake 生成器则在 `build/huangpu_gui.exe`）。
+
 > 也可以用 Visual Studio 生成器：`cmake -S . -B build -A x64`，然后 `cmake --build build --config Release`。
 
 ## 操作

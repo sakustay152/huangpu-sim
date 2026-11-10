@@ -737,19 +737,29 @@ build\huangpu_gui.exe
 
 `CMakeLists.txt` 里 `GAME_DIR` 默认就是上一级目录（`protect_s/`），一般不用改；`SFML_ROOT` 默认指向本机路径，换机器时用 `-D` 覆盖。`POST_BUILD` 会把 `../data` 和 SFML DLL 拷到 `build/`，所以构建完直接能跑。
 
-> **方案 3：不想单开工程？** 直接在 `protect_s/CMakeLists.txt` 末尾追加一个 GUI 目标也行（`huangpu_core` 已经存在）：
+> **方案 3：不想单开工程？** 仓库根的 `CMakeLists.txt` **已经内置了** `huangpu_gui` 目标（`huangpu_core` 已经存在），并把它设成了 Visual Studio 的默认启动项；找不到 SFML 时会打印提示并自动跳过，不影响控制台版。所以通常直接：
+>
+> ```bat
+> cd protect_s
+> cmake -S . -B build -A x64 -DSFML_ROOT="D:/cpp_project/SFML-3.1.0"
+> cmake --build build --config Release
+> build\Release\huangpu_gui.exe
+> ```
+>
+> 如果你想自己加，最小片段是：
 >
 > ```cmake
 > set(SFML_DIR "D:/cpp_project/SFML-3.1.0/lib/cmake/SFML")
 > find_package(SFML 3 COMPONENTS Graphics REQUIRED)
-> add_executable(huangpu_gui main/main_gui.cpp)
+> add_executable(huangpu_gui gui/main_gui.cpp)
 > target_link_libraries(huangpu_gui PRIVATE huangpu_core SFML::Graphics)
 > add_custom_command(TARGET huangpu_gui POST_BUILD
 >     COMMAND ${CMAKE_COMMAND} -E copy_directory
 >             "D:/cpp_project/SFML-3.1.0/bin" $<TARGET_FILE_DIR:huangpu_gui>)
+> set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT huangpu_gui)
 > ```
 >
-> 注意 `main/` 目录已经被 `list(FILTER ... EXCLUDE REGEX ".*/main/.*")` 排除在 `huangpu_core` 之外，所以 `main/main_gui.cpp` 不会被重复编译。
+> 注意 `main/` 目录已经被 `list(FILTER ... EXCLUDE REGEX ".*/main/.*")` 排除在 `huangpu_core` 之外，所以 GUI 源码放在 `gui/`（或 `main/`）都不会被重复编译。
 
 ### 12.2 操作
 

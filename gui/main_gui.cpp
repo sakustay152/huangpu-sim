@@ -494,9 +494,9 @@ private:
 
     void screenshot() {
         sf::Texture tex;
-        tex.resize(sf::Vector2u(1280, 720));
+        if (!tex.resize(sf::Vector2u(1280, 720))) return;   // [[nodiscard]]
         tex.update(window);
-        tex.copyToImage().saveToFile("screenshot.png");   // 相对当前工作目录
+        (void)tex.copyToImage().saveToFile("screenshot.png");   // 相对当前工作目录
     }
 
     void overlay() {

@@ -42,3 +42,31 @@ target_link_libraries(huangpu_tests PRIVATE huangpu_core)
 add_custom_command(TARGET huangpu_sim POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:huangpu_sim>/data)
+
+# ============================================================
+# 目标 4（可选）：SFML 图形界面（组员 E）—— 真正的"游戏本体"
+# 找不到 SFML 时自动跳过，控制台版仍可正常构建。
+#   cmake -S . -B build -DSFML_ROOT=D:/path/to/SFML-3.1.0
+# ============================================================
+option(HUANGPU_BUILD_GUI "构建 SFML 图形界面（需要 SFML 3.1）" ON)
+if (HUANGPU_BUILD_GUI)
+    set(SFML_ROOT "D:/cpp_project/SFML-3.1.0" CACHE PATH "SFML 3.1 根目录")
+    if (NOT DEFINED SFML_DIR)
+        set(SFML_DIR "${SFML_ROOT}/lib/cmake/SFML")
+    endif()
+    find_package(SFML 3 COMPONENTS Graphics QUIET)
+    if (SFML_FOUND)
+        add_executable(huangpu_gui ${CMAKE_CURRENT_SOURCE_DIR}/gui/main_gui.cpp)
+        target_link_libraries(huangpu_gui PRIVATE huangpu_core SFML::Graphics)
+        add_custom_command(TARGET huangpu_gui POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:huangpu_gui>/data
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${SFML_ROOT}/bin" $<TARGET_FILE_DIR:huangpu_gui>)
+        # 在 Visual Studio 里把图形版设为默认启动项目（控制台版仍可选）
+        set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT huangpu_gui)
+        message(STATUS "已启用 SFML 图形界面目标：huangpu_gui（默认启动项）")
+    else()
+        message(STATUS "未找到 SFML 3，跳过 huangpu_gui（可用 -DSFML_ROOT=<SFML根目录> 指定）")
+    endif()
+endif()
