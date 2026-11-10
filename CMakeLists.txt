@@ -14,15 +14,17 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 # 收集源码
 file(GLOB_RECURSE LIB_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
-list(FILTER LIB_SOURCES EXCLUDE_REGEX ".*/main/.*")
+list(FILTER LIB_SOURCES EXCLUDE REGEX ".*/main/.*")
+
+# 编译选项：所有目标统一（源码是无 BOM 的 UTF-8，MSVC 必须 /utf-8，否则中文字面量被当成 GBK）
+if (MSVC)
+    add_compile_options(/utf-8 /W3 /permissive-)
+else()
+    add_compile_options(-Wall -Wextra)
+endif()
 
 # 公共库（游戏规则层：core/economy/player/events/story/time/ui/save/simulate）
 add_library(huangpu_core STATIC ${LIB_SOURCES})
-if (MSVC)
-    target_compile_options(huangpu_core PRIVATE /utf-8 /W3 /permissive-)
-else()
-    target_compile_options(huangpu_core PRIVATE -Wall -Wextra)
-endif()
 
 # 目标 1：交互版垂直切片（控制台 demo）
 add_executable(huangpu_sim ${CMAKE_CURRENT_SOURCE_DIR}/main/main_console.cpp)

@@ -19,3 +19,7 @@ tools/device_code.json
 tools/rel_resp.json
 tools/asset_resp.json
 huangpu-sim-v*-win64.zip
+
+# ---- 仓库内随源码发布的 GUI 演示（组员 E）：这个目录里的 exe 要保留 ----
+!dist/gui-demo-win64/
+!dist/gui-demo-win64/*.exe

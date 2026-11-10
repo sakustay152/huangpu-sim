@@ -1,0 +1,45 @@
+《黄埔江上又一人》· SFML 图形界面 Demo（Windows x64）
+========================================================
+
+这是一个可以直接运行的图形界面演示版，用来展示游戏逻辑层与 SFML 界面层的对接。
+逻辑规则与控制台版完全一致（同一套 core/player/economy/events/stock 代码）。
+
+一、运行
+--------
+1. 双击 huangpu_gui.exe（或在命令行里执行 .\huangpu_gui.exe）
+2. 需要 64 位 Windows 10/11，无需安装 SFML，DLL 已经放在本目录
+3. 需要系统中文字体：C:\Windows\Fonts\simhei.ttf（Windows 中文版默认自带；
+   没有的话程序会依次尝试 msyh.ttc、Deng.ttf）
+
+目录内容：
+  huangpu_gui.exe        图形界面程序
+  sfml-graphics-3.dll    SFML 运行库（必须和 exe 在同一目录）
+  sfml-window-3.dll
+  sfml-system-3.dll
+  data/                  游戏数据（数值/商品/地点/事件/NPC/结局）
+  screenshot.png         界面截图
+  assets/                文档用的截图
+
+二、操作
+--------
+  鼠标：点左栏地点移动；点中栏“买/卖”；点右栏炒股按钮
+  键盘：F5 存档、F9 读档
+  行动点耗尽会自动进入周日结算；第 18 周结束进入结局页
+  底部“结束本周”可以提前结算，“新游戏”重开
+
+三、命令行参数（可选）
+----------------------
+  huangpu_gui.exe --data <数据目录>   指定 data 目录（默认用 exe 旁边的 data/）
+  huangpu_gui.exe --frames 60         跑 60 帧后自动退出并写 screenshot.png（测试用）
+
+四、已知限制
+------------
+- 这是教学/演示用垂直切片，界面没有做分辨率适配、音效和转场动画
+- 不包含字体文件（使用系统字体，避免字体版权问题）
+- 存档写在当前目录的 saves/ 下
+
+源码与文档见仓库：
+  gui/main_gui.cpp                      界面实现
+  gui/CMakeLists.txt                    构建脚本
+  docs/SFML图形界面教程.md              从零做这个界面的完整教程
+  docs/代码导读-给C++新手.md            游戏代码导读

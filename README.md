@@ -27,6 +27,17 @@ cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
 
+## 图形界面（SFML 3.1，组员 E）
+
+游戏逻辑层与界面层完全分离，`gui/` 用 SFML 3.1 重写界面，**逻辑代码零改动**。
+
+- **直接可玩**：`dist/gui-demo-win64/huangpu_gui.exe`（Windows x64，双击运行，已附带 SFML DLL 与 `data/`，见该目录 `运行说明.txt`）
+- **源码构建**：`gui/`（`main_gui.cpp` + `CMakeLists.txt`，构建方法见 `gui/README.md`）
+- **教程**：`docs/SFML图形界面教程.md`（从最小窗口到完整可玩界面的 14 节教程 + 排错手册）
+- **代码导读**：`docs/代码导读-给C++新手.md`（逐文件导读、调用链追踪、改动速查）
+
+![GUI 演示](dist/gui-demo-win64/screenshot.png)
+
 ## 模拟器（报告"结果分析"的数据来源）
 
 ```bat
