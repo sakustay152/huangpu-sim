@@ -1,5 +1,5 @@
 // ============================================================
-// [main] GUI 完整版入口（组长 A · v1.2.0 本地版，不上传）
+// [main] GUI 完整版入口（组长 A · v1.2.1 本地版（10 轮优化），不上传）
 // Win32 + GDI 窗口界面 + WinMM 程序化音频（BGM 循环 + 音效），
 // 复用与控制台完全相同的核心层（GameContext / Session / 命令 /
 // 周结算 / 结局判定 / 存档），只替换"屏幕层"。
@@ -44,6 +44,7 @@
 #include "player/Player.h"
 #include "player/TradeSystem.h"
 #include "save/SaveManager.h"
+#include "util/JsonUtil.h"
 #include "stock/StockSystem.h"
 #include "story/NpcSystem.h"
 #include "story/StoryFlags.h"
@@ -162,7 +163,10 @@ static bool g_ready = false;
 static bool g_muted = false;
 static HWAVEOUT g_hWave = nullptr;
 static WAVEHDR g_hdr{};
-static std::vector<BYTE> g_bgm; // BGM 循环缓冲（waveOut 持有引用，必须常驻）
+static std::vector<BYTE> g_bgm;        // 当前 BGM 循环缓冲（waveOut 持有引用，必须常驻）
+static std::vector<BYTE> g_bgmStock;   // R5：炒股主题 BGM 缓冲
+static std::string g_currentTrack = "campus"; // R5：当前音轨名
+static int g_volume = 2;               // R5：音量档位 0..4
 
 static void buildSfx() {
     auto mk = [&](const char* name, double ms,
@@ -224,12 +228,45 @@ static void buildBgm() {
     g_bgm = riff(p.s);
 }
 
+// R5：炒股主题 —— A 小调紧张风（方波主旋律 + 三角贝斯，更快）
+static void buildStockBgm() {
+    const double bpm = 116.0;
+    const double bar = 4.0 * 60.0 / bpm;
+    Pcm p;
+    p.resize(static_cast<size_t>(8 * bar * kRate));
+    std::vector<Note> melody = { // A 小调五声（A C D E G）
+        {69, 1, 2, 0.08}, {72, 1, 2, 0.08}, {76, 2, 2, 0.08},
+        {74, 1, 2, 0.08}, {72, 1, 2, 0.08}, {69, 2, 2, 0.08},
+        {67, 1, 2, 0.08}, {69, 1, 2, 0.08}, {72, 2, 2, 0.08},
+        {76, 2, 2, 0.08}, {79, 1, 2, 0.08}, {76, 1, 2, 0.08},
+        {74, 2, 2, 0.08}, {72, 1, 2, 0.08}, {74, 1, 2, 0.08},
+        {76, 2, 2, 0.08},
+        {72, 1, 2, 0.08}, {69, 1, 2, 0.08}, {67, 2, 2, 0.08},
+        {69, 3, 2, 0.08}, {0, 1, 0, 0},
+    };
+    std::vector<Note> bass;
+    const double roots[] = {45, 45, 41, 43, 45, 45, 41, 43}; // A A F G ×2
+    for (double r : roots) {
+        bass.push_back({r, 2, 1, 0.08});
+        bass.push_back({r + 7, 2, 1, 0.06});
+    }
+    addNotes(p, 0, bpm, melody);
+    addNotes(p, 0, bpm, bass);
+    g_bgmStock = riff(p.s);
+}
+
 static void play(const std::string& name) {
     if (!g_ready || g_muted) return;
     auto it = g_sfx.find(name);
     if (it == g_sfx.end()) return;
     PlaySoundW(reinterpret_cast<LPCWSTR>(it->second.data()), nullptr,
                SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+
+static DWORD volumeWord() {
+    static const DWORD tbl[] = {0x00000000, 0x40004000, 0x66666666, 0x99999999, 0xcccccccc};
+    const int lvl = g_volume < 0 ? 0 : (g_volume > 4 ? 4 : g_volume);
+    return tbl[lvl];
 }
 
 static bool startBgm() {
@@ -246,7 +283,7 @@ static bool startBgm() {
         g_hWave = nullptr;
         return false;
     }
-    waveOutSetVolume(g_hWave, 0x33333333); // BGM 音量 ~20%
+    waveOutSetVolume(g_hWave, volumeWord());
     ZeroMemory(&g_hdr, sizeof(g_hdr));
     g_hdr.lpData = reinterpret_cast<LPSTR>(g_bgm.data());
     g_hdr.dwBufferLength = static_cast<DWORD>(g_bgm.size());
@@ -255,6 +292,31 @@ static bool startBgm() {
     waveOutPrepareHeader(g_hWave, &g_hdr, sizeof(g_hdr));
     waveOutWrite(g_hWave, &g_hdr, sizeof(g_hdr));
     return true;
+}
+
+// R5：音轨切换（campus/stock）—— 同名跳过；炒股屏紧张主题
+static void switchTrack(const std::string& name) {
+    if (!g_ready || name == g_currentTrack) return;
+    g_currentTrack = name;
+    if (!g_hWave) return;
+    const std::vector<BYTE>& buf = (name == "stock") ? g_bgmStock : g_bgm;
+    if (buf.empty()) return;
+    waveOutReset(g_hWave);
+    waveOutUnprepareHeader(g_hWave, &g_hdr, sizeof(g_hdr));
+    ZeroMemory(&g_hdr, sizeof(g_hdr));
+    g_hdr.lpData = reinterpret_cast<LPSTR>(const_cast<BYTE*>(buf.data()));
+    g_hdr.dwBufferLength = static_cast<DWORD>(buf.size());
+    g_hdr.dwFlags = WHDR_BEGINLOOP | WHDR_ENDLOOP;
+    g_hdr.dwLoops = 0xFFFFFFFF;
+    waveOutPrepareHeader(g_hWave, &g_hdr, sizeof(g_hdr));
+    waveOutWrite(g_hWave, &g_hdr, sizeof(g_hdr));
+    if (g_muted) waveOutPause(g_hWave);
+}
+
+// R5：音量档位 0..4（静音仍用独立开关）
+static void setVolume(int lvl) {
+    g_volume = lvl < 0 ? 0 : (lvl > 4 ? 4 : lvl);
+    if (g_hWave && !g_muted) waveOutSetVolume(g_hWave, volumeWord());
 }
 
 static void setMuted(bool m) {
@@ -268,6 +330,7 @@ static void init() {
     if (g_ready) return;
     buildSfx();
     buildBgm();
+    buildStockBgm(); // R5：炒股主题
     g_ready = true;
     startBgm();
 }
@@ -324,13 +387,14 @@ enum BtnCode {
     B_TITLE_NEW, B_TITLE_LOAD, B_TITLE_HELP, B_TITLE_EXIT,
     B_C_MOVE, B_C_MARKET, B_C_WORK, B_C_STUDY, B_C_SOCIAL, B_C_SLEEP,
     B_C_INV, B_C_FINISH, B_C_SAVE, B_C_LOAD, B_C_STOCK, B_C_ACH,
-    B_C_HELP, B_C_TITLE, B_C_MUTE,
+    B_C_HELP, B_C_TITLE, B_C_MUTE, B_C_LOG,
     B_TRAVEL_LOC, // arg=地点下标
     B_MK_BUY1, B_MK_BUY10, B_MK_MAX, B_MK_SELL, // arg=商品行
     B_BACK,
     B_SO_OPT, B_SO_GIFT, // arg=选项下标
-    B_ST_B1, B_ST_B10, B_ST_BALL, B_ST_SELL, B_ST_LEV, B_ST_LEARN, B_ST_CAFF,
+    B_ST_B1, B_ST_B10, B_ST_BALL, B_ST_SELL, B_ST_LEV, B_ST_LEARN, B_ST_CAFF, B_ST_BARS,
     B_SL_SLOT, // arg=槽位
+    B_SL_DEL,  // arg=槽位（R7：删除存档）
     B_EV_CHOICE, B_EV_OK,
     B_REP_OK,
     B_END_NEXT, B_END_RESTART, B_END_TITLE,
@@ -387,9 +451,10 @@ public:
             if (fgr.right > x) fill(fgr, c);
         }
     }
-    // 注册并绘制一个按钮；hover 增亮
+    // 注册并绘制一个按钮；hover 增亮；sub 非空时显示两行（主标签 + 副标签）
     void button(int x, int y, int w, int h, const std::string& label,
-                int code, int arg = 0, bool enabled = true, int tone = C_BTN) {
+                int code, int arg = 0, bool enabled = true, int tone = C_BTN,
+                const std::string& sub = "") {
         Btn b;
         b.rc = {x, y, x + w, y + h};
         b.label = toW(label);
@@ -407,8 +472,19 @@ public:
         SetBkMode(dc, TRANSPARENT);
         SIZE sz{};
         GetTextExtentPoint32W(dc, b.label.c_str(), static_cast<int>(b.label.size()), &sz);
-        TextOutW(dc, x + (w - sz.cx) / 2, y + (h - sz.cy) / 2, b.label.c_str(),
-                 static_cast<int>(b.label.size()));
+        if (sub.empty()) {
+            TextOutW(dc, x + (w - sz.cx) / 2, y + (h - sz.cy) / 2, b.label.c_str(),
+                     static_cast<int>(b.label.size()));
+        } else { // R8：主标签 + 副标签（耗时/体力提示）
+            TextOutW(dc, x + (w - sz.cx) / 2, y + 5, b.label.c_str(),
+                     static_cast<int>(b.label.size()));
+            SelectObject(dc, fS);
+            SetTextColor(dc, enabled ? kPal[C_DIM] : RGB(70, 78, 92));
+            const std::wstring subW = toW(sub);
+            GetTextExtentPoint32W(dc, subW.c_str(), static_cast<int>(subW.size()), &sz);
+            TextOutW(dc, x + (w - sz.cx) / 2, y + h - 23, subW.c_str(),
+                     static_cast<int>(subW.size()));
+        }
         if (btns) btns->push_back(b);
     }
     // 中文按显示宽度折行
@@ -447,7 +523,7 @@ using ui::Canvas;
 using ui::kPal;
 using ui::BtnCode;
 
-enum Screen { SC_TITLE, SC_CAMPUS, SC_TRAVEL, SC_MARKET, SC_INV, SC_SOCIAL, SC_STOCK, SC_SAVELOAD, SC_ACH, SC_HELP };
+enum Screen { SC_TITLE, SC_CAMPUS, SC_TRAVEL, SC_MARKET, SC_INV, SC_SOCIAL, SC_STOCK, SC_SAVELOAD, SC_ACH, SC_HELP, SC_LOG };
 
 class GuiApp {
 public:
@@ -459,7 +535,21 @@ public:
 
     Screen sc = SC_TITLE;
     bool saveMode_ = false;
+    int chartBars_ = 32; // 炒股屏可见 K 线根数（R2：16/32/48 可调）
+    // R3：消息日志（最近行动反馈，独立屏幕可查）
+    std::deque<std::string> msgLog_;
+    void pushMsg(const std::string& m) {
+        size_t start = 0;
+        while (start < m.size()) {
+            size_t end = m.find('\n', start);
+            std::string line = m.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            start = (end == std::string::npos) ? m.size() : end + 1;
+            if (!line.empty()) msgLog_.push_back(line);
+        }
+        while (msgLog_.size() > 30) msgLog_.pop_front();
+    }
     std::string mkFeedback_ = "买低卖高，限购每日刷新。";
+    std::string saveDir_; // R6：GUI 配置文件目录
     std::string slFeedback_;
     std::string soFeedback_;
     std::string stFeedback_ = "股价随你的每次行动与周日结算走一根 K 线。";
@@ -483,7 +573,28 @@ public:
     bool quit_ = false;
 
     GuiApp(const std::string& dataDir, const std::string& saveDir, std::uint64_t seed)
-        : cfg(dataDir), rng(seed), saves(saveDir) {}
+        : cfg(dataDir), rng(seed), saves(saveDir), saveDir_(saveDir) {}
+
+    // ---- R6：GUI 配置持久化（静音/音量/K 线根数），损坏或缺失按默认处理 ----
+    void saveGuiConfig() {
+        try {
+            ju::saveFile(saveDir_ + "/gui_config.json",
+                         Json{{"muted", audio::g_muted},
+                              {"volume", audio::g_volume},
+                              {"chartBars", chartBars_}});
+        } catch (...) { // 写失败不影响游戏
+        }
+    }
+    void loadGuiConfig() {
+        try {
+            Json j = ju::loadFile(saveDir_ + "/gui_config.json");
+            audio::setMuted(ju::getOr(j, "muted", false));
+            audio::setVolume(ju::getOr(j, "volume", 2));
+            const int cb = ju::getOr(j, "chartBars", 32);
+            if (cb == 16 || cb == 32 || cb == 48) chartBars_ = cb;
+        } catch (...) { // 首次启动无配置文件
+        }
+    }
 
     // ---- 模态优先级：结局 > 周报 > 事件 > 普通屏 ----
     bool endingActive() const { return ending_ != nullptr; }
@@ -504,7 +615,8 @@ public:
         mkFeedback_ = "买低卖高，限购每日刷新。";
         stFeedback_ = "股价随你的每次行动与周日结算走一根 K 线。";
         ctx->lastFeedback = "开学了。启动资金 ¥" + std::to_string(cfg.balance().startMoney) +
-                            "，这学期不再向家里要钱。";
+                            "，这学期不再向家里要钱。\n提示：移动 → 市场低买高卖；打工稳赚不赔；"
+                            "24:00 前回宿舍睡觉（熬过凌晨 2 点会昏迷）；校园按钮下有耗时/体力标注。";
         for (const GameEvent* ev : ctx->events->fixedForWeek(1, *ctx)) evQueue_.push_back(ev);
         audio::play("settle");
         popNextEvent();
@@ -550,11 +662,13 @@ public:
         if (!c || !cmd || modalActive()) return;
         ActionOutcome out = Session::runAction(*c, *cmd);
         c->lastFeedback = out.result.msg;
+        pushMsg(out.result.msg); // R3：消息日志
         audio::play(out.result.ok ? "click" : "error");
         if (out.event) evQueue_.push_back(out.event);
         checkBankruptcy();
         for (const auto& name : c->checkAchievements()) {
             c->lastFeedback += "\n🏆 成就解锁：" + name;
+            pushMsg("🏆 成就解锁：" + name);
             audio::play("achieve");
         }
         if (out.weekAdvanced && !c->time->isSemesterOver()) requestEndWeek();
@@ -713,9 +827,11 @@ public:
         checkBankruptcy();
         for (const auto& name : c->checkAchievements()) {
             c->lastFeedback += "\n🏆 成就解锁：" + name;
+            pushMsg("🏆 成就解锁：" + name);
             audio::play("achieve");
         }
         stFeedback_ = out.result.msg;
+        pushMsg(out.result.msg);
         if (out.weekAdvanced && !c->time->isSemesterOver()) requestEndWeek();
         popNextEvent();
     }
@@ -724,6 +840,7 @@ public:
         if (!c) return;
         ActionOutcome out = Session::runAction(*c, CaffeineCommand());
         stFeedback_ = out.result.msg;
+        pushMsg(out.result.msg);
         audio::play(out.result.ok ? "up" : "error");
         for (const auto& name : c->checkAchievements()) {
             stFeedback_ += "\n🏆 成就解锁：" + name;
@@ -755,6 +872,7 @@ public:
         TradeResult r = isBuy ? c->trade->buy(*c, goodsId, qty)
                               : c->trade->sell(*c, goodsId, qty);
         mkFeedback_ = r.msg;
+        pushMsg(r.msg); // R3：消息日志
         audio::play(r.ok ? (isBuy ? "buy" : "coin") : "error");
         std::string faintMsg;
         if (c->handleFaintAndAdvance(faintMsg)) requestEndWeek(); // 交易跨过周日凌晨
@@ -792,19 +910,26 @@ static void drawTopBar(Canvas& cv) {
     int x = 24;
     cv.textN(x, 12, fmtMoney(c->player->wallet().get()), kPal[ui::C_GREEN], cv.fL);
     x += cv.textW(toW(fmtMoney(c->player->wallet().get())), cv.fL) + 24;
-    std::string clock = "第" + std::to_string(c->time->week()) + "周 " +
-                        c->time->dayName() + " " + c->time->clockText();
-    cv.textN(x, 14, clock, kPal[ui::C_TEXT], cv.fM);
-    x += cv.textW(toW(clock), cv.fM) + 20;
-    bool rain = c->time->weather() == 1;
+    const std::string clock = "第" + std::to_string(c->time->week()) + "周 " +
+                              c->time->dayName() + " " + c->time->clockText();
+    // R8：22:00 后（含凌晨）时钟变红并提示该睡觉了
+    const bool lateNight = c->time->hour() >= 22;
+    cv.textN(x, 14, clock, lateNight ? kPal[ui::C_RED] : kPal[ui::C_TEXT], cv.fM);
+    x += cv.textW(toW(clock), cv.fM) + 12;
+    if (lateNight) {
+        cv.textN(x, 14, "⚠ 快去睡觉！", kPal[ui::C_RED], cv.fM);
+        x += cv.textW(L"⚠ 快去睡觉！", cv.fM) + 12;
+    }
+    const bool rain = c->time->weather() == 1;
     cv.textN(x, 14, rain ? "雨" : "晴", rain ? kPal[ui::C_CYAN] : kPal[ui::C_YELLOW], cv.fM);
     x += 40;
-    // 体力条
-    double ratio = c->player->energy().max() > 0
-                       ? static_cast<double>(c->player->energy().get()) / c->player->energy().max()
-                       : 0.0;
-    cv.bar(x, 18, 120, 16, ratio,
-           ratio > 0.30 ? kPal[ui::C_GREEN] : kPal[ui::C_RED]);
+    // 体力条（R8：按比例分级变色 绿/黄/红）
+    const double ratio = c->player->energy().max() > 0
+                             ? static_cast<double>(c->player->energy().get()) / c->player->energy().max()
+                             : 0.0;
+    const COLORREF stamCol = ratio >= 0.6 ? kPal[ui::C_GREEN]
+                                           : (ratio >= 0.3 ? kPal[ui::C_YELLOW] : kPal[ui::C_RED]);
+    cv.bar(x, 18, 120, 16, ratio, stamCol);
     std::string stam = "体力 " + std::to_string(c->player->energy().get()) + "/" +
                        std::to_string(c->player->energy().max());
     cv.textN(x, 38, stam, kPal[ui::C_DIM], cv.fS);
@@ -814,9 +939,11 @@ static void drawTopBar(Canvas& cv) {
                         " · 背包 " + std::to_string(c->player->inventory().usedSlots()) + "/" +
                         std::to_string(c->player->inventory().capacity());
     cv.textN(x, 14, right, kPal[ui::C_TEXT], cv.fM);
-    // 静音按钮（右上角）
-    cv.button(ui::kW - 120, 14, 96, 30, g_app && audio::g_muted ? "♪ 已静音" : "♪ 音乐开",
-              B_C_MUTE, 0, true, ui::C_BTN);
+    // 静音按钮（右上角；R5 显示音量档位）
+    const std::string muteLabel = audio::g_muted
+                                      ? "♪ 已静音 (M)"
+                                      : "♪ 音量" + std::to_string(audio::g_volume) + "/4 (M)";
+    cv.button(ui::kW - 120, 14, 96, 30, muteLabel, B_C_MUTE, 0, true, ui::C_BTN);
 }
 
 static void drawFeedback(Canvas& cv, int x, int y, int maxW, const std::string& fb, int lines) {
@@ -831,6 +958,17 @@ static void drawFeedback(Canvas& cv, int x, int y, int maxW, const std::string& 
 static void drawTitle(Canvas& cv) {
     RECT full{0, 0, ui::kW, ui::kH};
     cv.fill(full, kPal[ui::C_BG]);
+    // R8：装饰边框（金色外框 + 暗色内框）
+    {
+        RECT outer{24, 24, ui::kW - 24, ui::kH - 24};
+        HBRUSH b = CreateSolidBrush(kPal[ui::C_GOLD]);
+        FrameRect(cv.dc, &outer, b);
+        DeleteObject(b);
+        RECT inner{30, 30, ui::kW - 30, ui::kH - 30};
+        b = CreateSolidBrush(RGB(60, 66, 88));
+        FrameRect(cv.dc, &inner, b);
+        DeleteObject(b);
+    }
     cv.text((ui::kW - cv.textW(L"《黄埔江上又一人》", cv.fXL)) / 2, 120,
             L"《黄埔江上又一人》", kPal[ui::C_TITLE], cv.fXL);
     cv.text((ui::kW - cv.textW(L"· 校 园 浮 生 录 ·", cv.fL)) / 2, 185,
@@ -844,8 +982,8 @@ static void drawTitle(Canvas& cv) {
     cv.button(bx, 404, 280, 52, "读取存档", B_TITLE_LOAD);
     cv.button(bx, 468, 280, 52, "玩法说明", B_TITLE_HELP);
     cv.button(bx, 532, 280, 52, "退出", B_TITLE_EXIT);
-    cv.text((ui::kW - cv.textW(L"v1.2.0 · GUI 完整版（窗口界面 + 音频）· 面向对象程序设计课程项目", cv.fS)) / 2,
-            640, L"v1.2.0 · GUI 完整版（窗口界面 + 音频）· 面向对象程序设计课程项目",
+    cv.text((ui::kW - cv.textW(L"v1.2.1 · GUI 完整版（窗口界面 + 音频）· 面向对象程序设计课程项目", cv.fS)) / 2,
+            640, L"v1.2.1 · GUI 完整版（窗口界面 + 音频）· 面向对象程序设计课程项目",
             kPal[ui::C_DIM], cv.fS);
 }
 
@@ -870,7 +1008,24 @@ static void drawCampus(Canvas& cv) {
     y += 46;
     RECT fbArea{28, y, ui::kW - 28, y + 110};
     cv.fill(fbArea, RGB(22, 26, 36));
-    drawFeedback(cv, 40, y + 8, ui::kW - 80, c->lastFeedback, 4);
+    // R3：反馈区显示最近 4 条消息日志（新消息在下）
+    {
+        const int maxLines = 4;
+        std::vector<std::wstring> shown;
+        for (auto it = app.msgLog_.rbegin(); it != app.msgLog_.rend() && static_cast<int>(shown.size()) < maxLines; ++it) {
+            for (auto& w : cv.wrap(toW(*it), ui::kW - 88, cv.fM)) {
+                shown.push_back(w);
+                if (static_cast<int>(shown.size()) >= maxLines) break;
+            }
+            if (static_cast<int>(shown.size()) >= maxLines) break;
+        }
+        int ln = 0;
+        for (auto rit = shown.rbegin(); rit != shown.rend(); ++rit, ++ln)
+            cv.text(40, y + 8 + ln * 22, *rit, ln == 0 ? kPal[ui::C_CYAN] : kPal[ui::C_DIM], cv.fM);
+        if (app.msgLog_.empty())
+            cv.text(40, y + 8, L"（还没有行动记录 —— 移动、买卖、学习都会记录在这里）",
+                    kPal[ui::C_DIM], cv.fM);
+    }
     y += 122;
     // 按钮网格（2 行 × 6 + 1 行）
     const int bw = 148, bh = 46, gap = 12;
@@ -878,22 +1033,37 @@ static void drawCampus(Canvas& cv) {
     std::string socialLabel = "社交";
     if (loc && !loc->npcId.empty() && c->config.npc(loc->npcId))
         socialLabel = "社交(" + c->config.npc(loc->npcId)->name + ")";
-    cv.button(gx, gy, bw, bh, "移动", B_C_MOVE);
-    cv.button(gx + (bw + gap), gy, bw, bh, "市场", B_C_MARKET);
-    cv.button(gx + 2 * (bw + gap), gy, bw, bh, "打工", B_C_WORK);
-    cv.button(gx + 3 * (bw + gap), gy, bw, bh, "学习", B_C_STUDY);
-    cv.button(gx + 4 * (bw + gap), gy, bw, bh, socialLabel, B_C_SOCIAL);
-    cv.button(gx + 5 * (bw + gap), gy, bw, bh, "睡觉", B_C_SLEEP);
+    // R8：副标签标注每个行动的耗时/体力（雨天移动额外提示）
+    const std::string moveSub = std::to_string(c->config.balance().moveHours) + "小时·" +
+                                std::to_string(c->config.balance().moveStamina) + "体力" +
+                                (c->time->weather() == 1
+                                     ? " +雨" + std::to_string(c->config.balance().rainMoveStaminaExtra)
+                                     : "");
+    cv.button(gx, gy, bw, bh, "移动", B_C_MOVE, 0, true, ui::C_BTN, moveSub);
+    cv.button(gx + (bw + gap), gy, bw, bh, "市场", B_C_MARKET, 0, true, ui::C_BTN, "买卖 1小时/趟");
+    cv.button(gx + 2 * (bw + gap), gy, bw, bh, "打工", B_C_WORK, 0, true, ui::C_BTN,
+              std::to_string(c->config.balance().workHours) + "小时班");
+    cv.button(gx + 3 * (bw + gap), gy, bw, bh, "学习", B_C_STUDY, 0, true, ui::C_BTN,
+              std::to_string(c->config.balance().studyHours) + "小时·" +
+                  std::to_string(c->config.balance().studyStamina) + "体力 +3分");
+    cv.button(gx + 4 * (bw + gap), gy, bw, bh, socialLabel, B_C_SOCIAL, 0, true, ui::C_BTN,
+              std::to_string(c->config.balance().socialHours) + "小时·" +
+                  std::to_string(c->config.balance().socialStamina) + "体力");
+    cv.button(gx + 5 * (bw + gap), gy, bw, bh, "睡觉", B_C_SLEEP, 0, true, ui::C_BTN,
+              "次日8点 · 越睡越回血");
     gy += bh + gap;
     cv.button(gx, gy, bw, bh, "背包", B_C_INV);
-    cv.button(gx + (bw + gap), gy, bw, bh, "快进到周日", B_C_FINISH);
+    cv.button(gx + (bw + gap), gy, bw, bh, "快进到周日", B_C_FINISH, 0, true, ui::C_BTN,
+              "逐日睡到周日结算");
     cv.button(gx + 2 * (bw + gap), gy, bw, bh, "存档", B_C_SAVE);
     cv.button(gx + 3 * (bw + gap), gy, bw, bh, "读档", B_C_LOAD);
-    cv.button(gx + 4 * (bw + gap), gy, bw, bh, "炒股", B_C_STOCK);
+    cv.button(gx + 4 * (bw + gap), gy, bw, bh, "炒股", B_C_STOCK, 0, true, ui::C_BTN,
+              "耗体力不耗时");
     cv.button(gx + 5 * (bw + gap), gy, bw, bh, "成就", B_C_ACH);
     gy += bh + gap;
     cv.button(gx, gy, bw, bh, "玩法说明", B_C_HELP);
     cv.button(gx + (bw + gap), gy, bw, bh, "回到标题", B_C_TITLE);
+    cv.button(gx + 2 * (bw + gap), gy, bw, bh, "消息日志", B_C_LOG);
     RECT hint{0, ui::kH - 30, ui::kW, ui::kH};
     cv.fill(hint, kPal[ui::C_PANEL]);
     cv.text(24, ui::kH - 26, L"鼠标点击按钮 · M 静音 · 24:00 后记得回宿舍睡觉，熬过凌晨 2 点会昏迷",
@@ -960,7 +1130,18 @@ static void drawMarket(Canvas& cv) {
             cv.text(x + 130, y + 8, L"—", kPal[ui::C_DIM], cv.fM);
         cv.textN(x + 220, y + 8, std::to_string(li.sellPrice), kPal[ui::C_YELLOW], cv.fM);
         const Inventory::Item* item = c->player->inventory().find(li.goods->id);
-        cv.textN(x + 310, y + 8, std::to_string(item ? item->qty : 0), kPal[ui::C_TEXT], cv.fM);
+        const int held = item ? item->qty : 0;
+        if (held > 0 && item) {
+            // R1：持有 + 浮动盈亏（按本地卖价 - 加权均价）
+            const double raw = (static_cast<double>(li.sellPrice) - item->avgCost) * held;
+            const long long diff = static_cast<long long>(raw >= 0 ? raw + 0.5 : raw - 0.5);
+            const std::string heldStr = std::to_string(held) + "(" + (diff >= 0 ? "+" : "") +
+                                        std::to_string(diff) + ")";
+            cv.textN(x + 310, y + 8, heldStr,
+                     diff >= 0 ? kPal[ui::C_GREEN] : kPal[ui::C_RED], cv.fM);
+        } else {
+            cv.text(x + 310, y + 8, L"0", kPal[ui::C_DIM], cv.fM);
+        }
         if (li.canBuy)
             cv.textN(x + 380, y + 8, std::to_string(li.quotaLeft), kPal[ui::C_TEXT], cv.fM);
         else
@@ -1071,14 +1252,18 @@ static void drawStockChart(Canvas& cv, RECT area) {
         cv.text(area.left + 12, area.top + 12, L"（暂无行情）", kPal[ui::C_DIM], cv.fM);
         return;
     }
-    constexpr int kShow = 32;
-    std::size_t start = bars.size() > kShow ? bars.size() - kShow : 0;
+    const int kShow = g_app->chartBars_; // R2：根数可调（16/32/48）
+    const int kMaxShow = std::min(kShow, static_cast<int>(bars.size()));
+    std::size_t start = bars.size() > static_cast<std::size_t>(kMaxShow)
+                            ? bars.size() - static_cast<std::size_t>(kMaxShow)
+                            : 0;
     double lo = bars[start].l, hi = bars[start].h;
     for (std::size_t i = start; i < bars.size(); ++i) {
         lo = std::min(lo, bars[i].l);
         hi = std::max(hi, bars[i].h);
     }
     const double avg = c->stock->shares() > 0 ? c->stock->avgCost() : 0.0;
+    const double cur = c->stock->price();
     if (avg > 0) { lo = std::min(lo, avg); hi = std::max(hi, avg); }
     if (hi - lo < 1e-9) hi = lo + 1.0;
     const double pad = (hi - lo) * 0.06;
@@ -1101,14 +1286,16 @@ static void drawStockChart(Canvas& cv, RECT area) {
         std::snprintf(buf, sizeof(buf), "%.1f", p);
         cv.textN(area.right - 54, y - 8, buf, kPal[ui::C_DIM], cv.fS);
     }
-    // 蜡烛
-    const int bw = (area.right - area.left - 70) / kShow;
+    // 蜡烛（R2：可见范围内统计涨跌根数）
+    const int bw = (area.right - area.left - 70) / kMaxShow;
+    int upCount = 0, downCount = 0;
     HGDIOBJ oldPen = nullptr;
     HGDIOBJ oldBr = nullptr;
     std::size_t idx = 0;
     for (std::size_t i = start; i < bars.size(); ++i, ++idx) {
         const StockBar& b = bars[i];
         const bool up = b.c >= b.o;
+        if (up) ++upCount; else ++downCount;
         const COLORREF col = kPal[up ? ui::C_UP : ui::C_DOWN];
         const int x = area.left + 12 + static_cast<int>(idx) * bw + bw / 2;
         HPEN pen = CreatePen(PS_SOLID, 1, col);
@@ -1137,8 +1324,22 @@ static void drawStockChart(Canvas& cv, RECT area) {
         DeleteObject(pen);
         cv.textN(area.left + 8, y - 16, "均价 " + fmtPrice(avg), kPal[ui::C_GOLD], cv.fS);
     }
+    // R2：现价虚线（青色）
+    {
+        HPEN pen = CreatePen(PS_DASH, 1, kPal[ui::C_CYAN]);
+        SelectObject(cv.dc, pen);
+        int y = yOf(cur);
+        MoveToEx(cv.dc, area.left + 8, y, nullptr);
+        LineTo(cv.dc, area.right - 58, y);
+        DeleteObject(pen);
+        cv.textN(area.right - 150, y + 2, "现价 " + fmtPrice(cur), kPal[ui::C_CYAN], cv.fS);
+    }
+    const bool trendUp = upCount >= downCount;
     cv.textN(area.left + 10, area.top + 8,
-             "浦江文旅（SHU） 现价 " + fmtPrice(c->stock->price()),
+             "浦江文旅（SHU） 近" + std::to_string(upCount + downCount) + "根 涨 " +
+                 std::to_string(upCount) + " / 跌 " + std::to_string(downCount),
+             trendUp ? kPal[ui::C_UP] : kPal[ui::C_DOWN], cv.fM);
+    cv.textN(area.right - 160, area.top + 8, "现价 " + fmtPrice(cur),
              kPal[ui::C_WHITE], cv.fM);
 }
 
@@ -1203,8 +1404,12 @@ static void drawStock(Canvas& cv) {
     cv.button(bx + 2 * (bw + gap), by, bw, bh,
               "咖啡提神 (+" + std::to_string(c->config.balance().caffeineStamina) + "体力)",
               B_ST_CAFF);
-    cv.button(bx + 3 * (bw + gap), by, bw, bh, "返回 (ESC)", B_BACK);
-    drawFeedback(cv, 32, ui::kH - 96, ui::kW - 80, app.stFeedback_, 3);
+    // R2：K 线根数切换
+    cv.button(bx + 3 * (bw + gap), by, bw, bh,
+              "K 线 x" + std::to_string(app.chartBars_) + " (8切换)", B_ST_BARS);
+    by += bh + gap;
+    cv.button(bx, by, bw, bh, "返回 (ESC)", B_BACK);
+    drawFeedback(cv, 32, by + bh + 10, ui::kW - 80, app.stFeedback_, 2);
 }
 
 static void drawSaveload(Canvas& cv) {
@@ -1216,8 +1421,11 @@ static void drawSaveload(Canvas& cv) {
         std::string label = (s.slot == SaveManager::kAutoSlot ? "[自动档] " : "[槽位 " +
                              std::to_string(s.slot) + "] ") +
                             (s.exists ? s.summary : "（空）");
-        cv.button(28, y, 944, 44, label, B_SL_SLOT, s.slot, true,
+        cv.button(28, y, 880, 44, label, B_SL_SLOT, s.slot, true,
                   s.exists ? ui::C_BTN_HOVER : ui::C_BTN);
+        // R7：手动槽且已有存档 → 显示删除按钮（自动档保护，不可删）
+        if (s.slot != SaveManager::kAutoSlot && s.exists)
+            cv.button(916, y, 56, 44, "删", B_SL_DEL, s.slot, true, ui::C_BTN);
         y += 52;
     }
     drawFeedback(cv, 32, y + 8, ui::kW - 80, app.slFeedback_, 2);
@@ -1235,9 +1443,16 @@ static void drawAchievements(Canvas& cv) {
     cv.textN(28, 84, "成就 · 已解锁 " + std::to_string(got) + "/" +
              std::to_string(c->config.achievements().size()),
              kPal[ui::C_TITLE], cv.fL);
-    cv.textN(28, 120, "已解锁的成就展示描述与获取条件；未解锁的成就只能看到名字 —— 自己去探索吧。",
+    // R8：解锁进度条
+    const double achRatio = c->config.achievements().empty()
+                                ? 0.0
+                                : static_cast<double>(got) / c->config.achievements().size();
+    cv.bar(28, 118, 260, 12, achRatio, kPal[ui::C_GOLD]);
+    cv.textN(300, 112, "解锁进度 " + std::to_string(static_cast<int>(achRatio * 100 + 0.5)) + "%",
              kPal[ui::C_DIM], cv.fS);
-    int y = 152;
+    cv.textN(28, 138, "已解锁的成就展示描述与获取条件；未解锁的成就只能看到名字 —— 自己去探索吧。",
+             kPal[ui::C_DIM], cv.fS);
+    int y = 170;
     for (const auto& a : c->config.achievements()) {
         const bool unlocked = c->flags->has("ach_" + a.id);
         RECT rowBg{28, y, ui::kW - 28, y + (unlocked ? 88 : 52)};
@@ -1254,20 +1469,48 @@ static void drawAchievements(Canvas& cv) {
     cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
 }
 
+static void drawLog(Canvas& cv) {
+    // R3：消息日志屏（最新在上）
+    GuiApp& app = *g_app;
+    if (app.ctx) drawTopBar(cv);
+    cv.textN(28, 84, "消息日志（最近 30 条，最新在上）", kPal[ui::C_TITLE], cv.fL);
+    int y = 126;
+    if (app.msgLog_.empty()) {
+        cv.text(40, y, L"（还没有行动记录）", kPal[ui::C_DIM], cv.fM);
+    } else {
+        int n = 0;
+        for (auto it = app.msgLog_.rbegin(); it != app.msgLog_.rend() && n < 18; ++it, ++n) {
+            RECT rowBg{28, y, ui::kW - 28, y + 26};
+            cv.fill(rowBg, n % 2 ? RGB(24, 28, 38) : RGB(28, 32, 44));
+            int ln = 0;
+            for (auto& w : cv.wrap(toW(*it), ui::kW - 100, cv.fM)) {
+                if (ln >= 1) break;
+                cv.text(40, y + 5, w, n == 0 ? kPal[ui::C_CYAN] : kPal[ui::C_TEXT], cv.fM);
+                ++ln;
+            }
+            y += 26;
+        }
+    }
+    cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
+}
+
 static void drawHelp(Canvas& cv) {
     if (g_app->ctx) drawTopBar(cv); // 标题页玩法说明时没有对局，跳过 HUD
     cv.textN(28, 84, "玩法说明", kPal[ui::C_TITLE], cv.fL);
     const char* lines[] = {
         "· 一学期 16 个教学周 + 第 17、18 周考试周（共 18 周）；每天 8:00 起床，24 小时制。",
-        "· 行动按 小时+体力 计费：移动 1h、学习/社交/学股市 2h、打工 8h；买卖 1h 一趟市场。",
+        "· 行动按 小时+体力 计费（按钮下有标注）：移动 1h、学习/社交/学股市 2h、打工 8h。",
         "· 24:00 后仍不睡，熬过凌晨 2 点会昏迷 —— 送校医院扣钱并降低体力上限！",
-        "· 回宿舍睡觉推进到次日 8 点：睡得越久回得越多，睡满 8 小时回满；10% 概率失眠。",
-        "· 学习一次 +3 平时分（考试周冲刺加成）；社交三选一（+5/0/-5 不显示分值）+ 专属送礼。",
+        "· 22:00 后顶部时钟会变红提醒；回宿舍睡觉推进到次日 8 点，睡满 8 小时回满体力。",
+        "· 学习 +3 平时分（考试周冲刺加成）；社交三选一（+5/0/-5 不显示分值）+ 专属送礼。",
         "· 每周结算：没聊过天的 NPC 好感 -2；天气每天随机，雨天雨伞涨价、移动更累。",
-        "· 市场每天随机一个「地点 × 商品」75 折特惠 —— 赶集前先看一眼。",
-        "· 炒股：K 线 + 鼠标交易，耗体力不耗时；杠杆爆仓欠债 ≥ ¥3000 → 《破产清算》。",
+        "· 市场每天随机一个「地点 × 商品」75 折特惠；持有列显示浮动盈亏。",
+        "· 炒股：K 线（红涨绿跌）+ 鼠标交易，耗体力不耗时；杠杆爆仓欠债 ≥ ¥3000 → 《破产清算》。",
         "· 咖啡提神：炒股屏消耗 1 张咖啡券 +15 体力，不耗时间。",
-        "· 成就：达标自动弹提示，成就页可查看已解锁成就的条件；未解锁只见名字。",
+        "· 成就：达标自动弹提示；已解锁显示描述与获取条件，未解锁只见名字。",
+        "· 消息日志：校园右下按钮或 L 键，查看最近 30 条行动记录。",
+        "· 快捷键：校园 1-6/7背包/8快进/9存档/0读档/x炒股/a成就/h帮助/l日志/q回标题。",
+        "· 音频：M 静音，+/- 调音量；炒股屏自动切换紧张主题 BGM；设置自动保存。",
         "· 情报来自室友，每周一条，80% 准确 —— 剩下的 20% 就是人生。",
     };
     int y = 130;
@@ -1405,6 +1648,7 @@ static void drawApp(Canvas& cv) {
     case SC_SAVELOAD: drawSaveload(cv); break;
     case SC_ACH:      drawAchievements(cv); break;
     case SC_HELP:     drawHelp(cv); break;
+    case SC_LOG:      drawLog(cv); break;
     default:          drawCampus(cv); break;
     }
     // 模态覆盖层（结局 > 周报 > 事件）
@@ -1419,6 +1663,7 @@ static void drawApp(Canvas& cv) {
 static void doBack() {
     GuiApp& app = *g_app;
     audio::play("open");
+    if (app.sc == SC_STOCK) audio::switchTrack("campus"); // R5：退出炒股屏恢复校园主题
     if (!app.ctx) { // 无对局（标题延伸屏）→ 回标题
         app.sc = SC_TITLE;
         return;
@@ -1449,11 +1694,12 @@ static void onButton(int code, int arg) {
     case B_C_FINISH:  app.finishWeekNow(); break;
     case B_C_SAVE:    app.saveMode_ = true; app.slFeedback_.clear(); app.sc = SC_SAVELOAD; audio::play("open"); break;
     case B_C_LOAD:    app.saveMode_ = false; app.slFeedback_.clear(); app.sc = SC_SAVELOAD; audio::play("open"); break;
-    case B_C_STOCK:   app.sc = SC_STOCK; audio::play("open"); break;
+    case B_C_STOCK:   app.sc = SC_STOCK; audio::switchTrack("stock"); audio::play("open"); break;
     case B_C_ACH:     app.sc = SC_ACH; audio::play("open"); break;
     case B_C_HELP:    app.sc = SC_HELP; audio::play("open"); break;
+    case B_C_LOG:     app.sc = SC_LOG; audio::play("open"); break;
     case B_C_TITLE:   app.backToTitle(); break;
-    case B_C_MUTE:    audio::setMuted(!audio::g_muted); break;
+    case B_C_MUTE:    audio::setMuted(!audio::g_muted); g_app->saveGuiConfig(); break;
     // ---- 移动 ----
     case B_TRAVEL_LOC: {
         const auto& locs = c->config.locations();
@@ -1491,6 +1737,19 @@ static void onButton(int code, int arg) {
     case B_ST_LEV:   app.stockCycleLev(); break;
     case B_ST_LEARN: app.stockLearn(); break;
     case B_ST_CAFF:  app.stockCaffeine(); break;
+    case B_ST_BARS:  // R2：K 线根数 16 → 32 → 48 循环
+        app.chartBars_ = app.chartBars_ == 16 ? 32 : (app.chartBars_ == 32 ? 48 : 16);
+        app.saveGuiConfig(); // R6：记住 K 线偏好
+        audio::play("click");
+        break;
+    case B_SL_DEL: { // R7：删除存档（自动档不可删）
+        if (arg == SaveManager::kAutoSlot) break;
+        std::string err;
+        const bool ok = app.saves.remove(arg, &err);
+        app.slFeedback_ = ok ? "已删除槽位 " + std::to_string(arg) + " 的存档" : err;
+        audio::play(ok ? "sell" : "error");
+        break;
+    }
     // ---- 存读档 ----
     case B_SL_SLOT: {
         std::string err;
@@ -1580,8 +1839,21 @@ static void updateHover(int px, int py) {
 // ============================================================
 static void onKey(WPARAM vk) {
     GuiApp& app = *g_app;
-    if (vk == 'M') {
+    if (vk == 'M') { // 静音开关（R6：状态持久化）
         audio::setMuted(!audio::g_muted);
+        app.saveGuiConfig();
+        invalidate();
+        return;
+    }
+    if (vk == VK_OEM_PLUS || vk == VK_ADD) { // R5：音量 +
+        audio::setVolume(audio::g_volume + 1);
+        app.saveGuiConfig();
+        invalidate();
+        return;
+    }
+    if (vk == VK_OEM_MINUS || vk == VK_SUBTRACT) { // R5：音量 -
+        audio::setVolume(audio::g_volume - 1);
+        app.saveGuiConfig();
         invalidate();
         return;
     }
@@ -1610,11 +1882,42 @@ static void onKey(WPARAM vk) {
         invalidate();
         return;
     }
-    if (app.sc == SC_STOCK) { // 快捷键 1-7 与按钮一致
+    if (app.sc == SC_STOCK) { // 快捷键 1-8 与按钮一致（8 = K 线根数，R2）
         int idx = -1;
-        if (vk >= '1' && vk <= '7') idx = static_cast<int>(vk - '1');
-        const int codes[] = {B_ST_B1, B_ST_B10, B_ST_BALL, B_ST_SELL, B_ST_LEV, B_ST_LEARN, B_ST_CAFF};
+        if (vk >= '1' && vk <= '8') idx = static_cast<int>(vk - '1');
+        const int codes[] = {B_ST_B1, B_ST_B10, B_ST_BALL, B_ST_SELL, B_ST_LEV, B_ST_LEARN, B_ST_CAFF, B_ST_BARS};
         if (idx >= 0) onButton(codes[idx], 0);
+        return;
+    }
+    if (app.sc == SC_CAMPUS) { // R4：校园数字/字母快捷键（与控制台版一致）
+        switch (vk) {
+        case '1': onButton(B_C_MOVE, 0); return;
+        case '2': onButton(B_C_MARKET, 0); return;
+        case '3': onButton(B_C_WORK, 0); return;
+        case '4': onButton(B_C_STUDY, 0); return;
+        case '5': onButton(B_C_SOCIAL, 0); return;
+        case '6': onButton(B_C_SLEEP, 0); return;
+        case '7': onButton(B_C_INV, 0); return;
+        case '8': onButton(B_C_FINISH, 0); return;
+        case '9': onButton(B_C_SAVE, 0); return;
+        case '0': onButton(B_C_LOAD, 0); return;
+        case 'X': onButton(B_C_STOCK, 0); return;
+        case 'A': onButton(B_C_ACH, 0); return;
+        case 'L': onButton(B_C_LOG, 0); return;
+        case 'H': onButton(B_C_HELP, 0); return;
+        case 'Q': onButton(B_C_TITLE, 0); return;
+        }
+        return;
+    }
+    if (app.sc == SC_TRAVEL && vk >= '1' && vk <= '9') { // R4：编号直达地点
+        const auto& locs = app.ctx->config.locations();
+        const int idx = static_cast<int>(vk - '1');
+        if (idx < static_cast<int>(locs.size())) onButton(B_TRAVEL_LOC, idx);
+        return;
+    }
+    if (app.sc == SC_SAVELOAD && vk >= '0' && vk <= '5') { // R4：数字选槽位
+        onButton(B_SL_SLOT, static_cast<int>(vk - '0'));
+        return;
     }
 }
 
@@ -1764,6 +2067,35 @@ static int runSelfTest() {
         sfCheck(app.ctx->checkAchievements().empty(), "不重复解锁");
         app.saveGame(3, err); // 重存槽 3：带已解锁成就，供 GUI 成就页视觉验证
 
+        // 12b. 消息日志（R3）
+        const size_t logBefore = app.msgLog_.size();
+        app.performAction(std::make_unique<StudyCommand>());
+        sfCheck(app.msgLog_.size() > logBefore, "行动写入消息日志");
+        sfCheck(app.msgLog_.size() <= 30, "消息日志上限 30 条");
+
+        // 12c. GUI 配置持久化（R6）
+        audio::g_muted = true;
+        audio::setVolume(3);
+        app.saveGuiConfig();
+        audio::setMuted(false);
+        audio::setVolume(0);
+        app.loadGuiConfig();
+        sfCheck(audio::g_muted && audio::g_volume == 3, "静音/音量配置往返一致");
+        audio::setMuted(false);
+        audio::setVolume(2);
+        app.saveGuiConfig(); // 恢复默认，避免污染后续运行
+
+        // 12d. 音轨切换守卫（R5：未初始化音频时安全跳过）
+        const std::string trackBefore = audio::g_currentTrack;
+        audio::switchTrack("stock");
+        sfCheck(audio::g_currentTrack == trackBefore, "音频未初始化时 switchTrack 安全跳过");
+
+        // 12e. 存档删除（R7）
+        sfCheck(app.saveGame(4, err), "保存槽 4 供删除测试");
+        sfCheck(app.saves.remove(4, &err), "删除槽 4");
+        sfCheck(app.saves.load(4, &err).is_null(), "删除后读档返回空");
+        sfCheck(app.saves.remove(4, &err), "重复删除（不存在视为成功）");
+
         // 12. 成就数据带 hint（GUI 展示获取条件用）
         bool hasHint = true;
         for (const auto& a : app.cfg.achievements())
@@ -1846,7 +2178,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         RECT wr{0, 0, ui::kW, ui::kH};
         AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX), FALSE);
         g_hwnd = CreateWindowW(wc.lpszClassName,
-                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.0",
+                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.1",
                                WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX),
                                CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top,
@@ -1861,6 +2193,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         createFonts();
 
         audio::init(); // 程序化生成 + BGM 循环启动
+        app.loadGuiConfig(); // R6：恢复静音/音量/K 线偏好
 
         ShowWindow(g_hwnd, nShow);
         UpdateWindow(g_hwnd);

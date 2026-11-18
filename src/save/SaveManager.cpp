@@ -52,6 +52,20 @@ Json SaveManager::load(int slot, std::string* err) {
     }
 }
 
+// R7：删除槽位存档；文件本就不存在视为成功
+bool SaveManager::remove(int slot, std::string* err) {
+    const std::string path = pathFor(slot);
+    std::error_code ec;
+    const bool existed = fs::exists(path, ec);
+    if (!existed) return true;
+    fs::remove(path, ec);
+    if (ec) {
+        if (err) *err = "删除存档失败: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
 std::vector<SaveManager::SlotInfo> SaveManager::listSlots() const {
     std::vector<SlotInfo> out;
     for (int slot = 0; slot <= kManualSlots; ++slot) {

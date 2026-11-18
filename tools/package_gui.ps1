@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = 'D:\面向对象程序设计\HuangpuSim'
 $stage = Join-Path $root 'build-rel\stage_gui'
-$zipPath = Join-Path $root 'huangpu-sim-v1.2.0-gui-full-win64.zip'
+$zipPath = Join-Path $root 'huangpu-sim-v1.2.1-gui-full-win64.zip'
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage | Out-Null
