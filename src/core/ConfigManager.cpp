@@ -268,6 +268,7 @@ void ConfigManager::loadAchievements() {
         const Json& p = it.value();
         a.name  = ju::getOr<std::string>(p, "name", a.id);
         a.desc  = ju::getOr<std::string>(p, "desc", "");
+        a.hint  = ju::getOr<std::string>(p, "hint", a.desc); // 缺省回退为 desc
         if (p.contains("conditions") && p["conditions"].is_array())
             for (const auto& c : p["conditions"]) a.conditions.push_back(c);
         if (a.conditions.empty()) fail("成就 " + a.id + " 没有任何条件");

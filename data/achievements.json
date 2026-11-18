@@ -1,24 +1,30 @@
 {
   // ============================================================
   // 成就系统：conditions 复用 ConditionFactory（与事件/结局同一套体系）
-  // 首次满足 → flag ach_<id> + 反馈提示；成就屏列出全部（解锁 ✔ / 未解锁 ？）
+  // 首次满足 → flag ach_<id> + 反馈提示
+  // 展示规则：已解锁 → 名字 + desc + hint（获取条件）；
+  //          未解锁 → 只显示名字（desc/hint 保密，凭探索解锁）
+  // hint = 获取条件的可读文本（数据驱动，不硬编码在 UI 里）
   // ============================================================
 
   "first_gold": {
     "name": "第一桶金",
     "desc": "总资产首次达到 ¥8,000",
+    "hint": "期末总资产（现金 + 库存估值）达到 ¥8,000",
     "conditions": [{ "type": "totalAssetsMin", "value": 8000 }]
   },
 
   "stock_star": {
     "name": "股坛新星",
     "desc": "股力提升到 50",
+    "hint": "在炒股屏用「学股市知识」把股力练到 50（每次 2 小时 + 30 体力）",
     "conditions": [{ "type": "stockSkillAtLeast", "value": 50 }]
   },
 
   "social_butterfly": {
     "name": "社交达人",
     "desc": "室友/学长/学姐 好感全部达到 30",
+    "hint": "三位 NPC 的好感同时 ≥30（常聊天 + 送对专属礼物，好感每周会自然衰减）",
     "conditions": [
       { "type": "affinityMin", "npc": "roommate", "value": 30 },
       { "type": "affinityMin", "npc": "senior", "value": 30 },
@@ -29,18 +35,21 @@
   "lever_survivor": {
     "name": "杠杆幸存者",
     "desc": "使用过杠杆且没有走到破产结局",
+    "hint": "在炒股屏开过杠杆（x2/x5）买入，并且整个学期没有触发《破产清算》",
     "conditions": [{ "type": "hasFlag", "flag": "lever_used" }]
   },
 
   "bookworm": {
     "name": "图书馆钉子户",
     "desc": "平时分达到 85",
+    "hint": "在图书馆反复自习，把平时分刷到 85（考试周冲刺有加成）",
     "conditions": [{ "type": "studyAtLeast", "value": 85 }]
   },
 
   "tycoon": {
     "name": "校园富豪",
     "desc": "总资产达到 ¥100,000",
+    "hint": "期末总资产（现金 + 库存估值）达到 ¥100,000 —— 大腿级的倒卖 + 炒股才能达成",
     "conditions": [{ "type": "totalAssetsMin", "value": 100000 }]
   }
 }

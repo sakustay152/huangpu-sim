@@ -845,10 +845,15 @@ void AchievementsScreen::draw() {
                    if (!c->flags->has("ach_" + a.id)) ++n;
                return n;
            }()) + "/" + std::to_string(c->config.achievements().size()) + "）");
+    // 展示规则：已解锁 → 名字 + 描述 + 获取条件；未解锁 → 只显示名字
     for (const auto& a : c->config.achievements()) {
         bool got = c->flags->has("ach_" + a.id);
-        line(std::string(got ? "✔ " : "？ ") + console::paint(a.name, got ? console::YELLOW : console::DIM) +
-             "——" + a.desc);
+        if (got) {
+            line(console::paint("✔ " + a.name, console::YELLOW) + "——" + a.desc);
+            line("    获取条件：" + console::paint(a.hint, console::DIM));
+        } else {
+            line(console::paint("？ " + a.name + "（？？？？？）", console::DIM));
+        }
     }
     rule();
     line("[任意键] 返回");

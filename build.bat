@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
 REM One-click build (MSVC direct, no CMake needed)
-REM Output in build\: huangpu_sim.exe / huangpu_simulate.exe / huangpu_tests.exe
+REM Output in build\: huangpu_sim.exe / huangpu_simulate.exe / huangpu_tests.exe / huangpu_gui.exe
 REM ============================================================
 setlocal
 REM Auto-detect MSVC across team machines (first hit wins)
@@ -28,14 +28,14 @@ set "RSP=build\sources.rsp"
 type nul > %RSP%
 for /r src %%f in (*.cpp) do @echo "%%f">>%RSP%
 
-echo [1/3] Compiling rule layer (src/ -> static lib) ...
+echo [1/4] Compiling rule layer (src/ -> static lib) ...
 cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party /c @%RSP%
 if errorlevel 1 goto :fail
 move /y *.obj build\ >nul
 lib /nologo /out:build\huangpu_core.lib build\*.obj
 if errorlevel 1 goto :fail
 
-echo [2/3] Linking game and simulator ...
+echo [2/4] Linking game and simulator ...
 cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party main\main_console.cpp build\huangpu_core.lib /Fe:build\huangpu_sim.exe
 if errorlevel 1 goto :fail
 del /q main_console.obj 2>nul
@@ -43,13 +43,19 @@ cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party main\main_sim
 if errorlevel 1 goto :fail
 del /q main_simulate.obj 2>nul
 
-echo [3/3] Building tests ...
+echo [3/4] Building tests ...
 cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party tests\test_main.cpp build\huangpu_core.lib /Fe:build\huangpu_tests.exe
 if errorlevel 1 goto :fail
 del /q test_main.obj 2>nul
 
+echo [4/4] Building GUI edition (Win32 window UI + audio) ...
+cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party main\main_gui.cpp build\huangpu_core.lib /Fe:build\huangpu_gui.exe
+if errorlevel 1 goto :fail
+del /q main_gui.obj 2>nul
+
 echo.
 echo Build OK. Run:
+echo   cd build  then  huangpu_gui.exe       (GUI edition: window UI + audio)
 echo   cd build  then  huangpu_sim.exe        (game demo)
 echo   cd build  then  huangpu_simulate.exe   (headless simulator)
 echo   cd build  then  huangpu_tests.exe      (rule tests)

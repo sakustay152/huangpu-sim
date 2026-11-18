@@ -150,5 +150,6 @@ struct EndingDef {
 // ---- achievements.json：成就定义（条件复用 ConditionFactory） ----
 struct AchievementDef {
     std::string id, name, desc;
+    std::string hint;             // 获取条件的可读文本（仅解锁后展示）
     std::vector<Json> conditions; // 首次全部满足 → flag ach_<id>
 };
