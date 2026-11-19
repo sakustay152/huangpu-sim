@@ -110,6 +110,28 @@ void ConfigManager::loadBalance() {
     balance_.caffeineStamina     = ju::getOr(j, "caffeineStamina", 15);
     balance_.stockBarsKeep       = ju::getOr(j, "stockBarsKeep", 60);
     balance_.stockIntraSteps     = ju::getOr(j, "stockIntraSteps", 6);
+    // 股市仿真细节（v1.2.3 优化）
+    balance_.stockPriceLimit     = ju::getOr(j, "stockPriceLimit", 0.10);
+    balance_.stockRegimeVol.clear();
+    if (j.contains("stockRegimeVol") && j["stockRegimeVol"].is_array())
+        for (const auto& v : j["stockRegimeVol"])
+            balance_.stockRegimeVol.push_back(v.get<double>());
+    if (balance_.stockRegimeVol.size() != 3)
+        balance_.stockRegimeVol = {0.6, 1.0, 1.6}; // 坏数据兜底
+    balance_.stockSkillInsider   = ju::getOr(j, "stockSkillInsider", 80);
+    balance_.stockBreakerThreshold = ju::getOr(j, "stockBreakerThreshold", 0.08);
+    balance_.stockBreakerBars    = ju::getOr(j, "stockBreakerBars", 2);
+    balance_.stockBreakerVolFactor = ju::getOr(j, "stockBreakerVolFactor", 0.5);
+    balance_.stockGapChance      = ju::getOr(j, "stockGapChance", 0.35);
+    balance_.stockGapMax         = ju::getOr(j, "stockGapMax", 0.03);
+    balance_.stockDivChance      = ju::getOr(j, "stockDivChance", 0.40);
+    balance_.stockDivMin         = ju::getOr(j, "stockDivMin", 0.005);
+    balance_.stockDivMax         = ju::getOr(j, "stockDivMax", 0.02);
+    balance_.stockCommissionRate = ju::getOr(j, "stockCommissionRate", 0.0008);
+    balance_.stockMinFee         = ju::getOr(j, "stockMinFee", 5);
+    balance_.stockStampTax       = ju::getOr(j, "stockStampTax", 0.001);
+    balance_.stockLoanRateX2     = ju::getOr(j, "stockLoanRateX2", 0.03);
+    balance_.stockLoanRateX5     = ju::getOr(j, "stockLoanRateX5", 0.08);
 
     // 体力
     balance_.staminaMax           = ju::getOr(j, "staminaMax", 100);

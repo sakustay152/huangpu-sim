@@ -92,8 +92,17 @@ void WeekSettlement::settleStocks() {
     long long interest = ctx_.stock->chargeWeeklyInterest();
     if (interest > 0)
         rep_.lines.push_back("【股市】融资利息 -¥" + std::to_string(interest) +
-                             "（负债按周计息）");
+                             "（负债按周计息；杠杆越高利率越高）");
+    // 周分红除息：持股时按概率派现（先分红再波动）
+    const double div = ctx_.stock->maybeDividend(ctx_);
+    if (div > 0.0) {
+        ctx_.player->wallet().add(static_cast<int>(div));
+        rep_.lines.push_back("【股市】浦江文旅分红派现 +¥" + std::to_string(static_cast<int>(div)) +
+                             "（股价已除息回落）");
+    }
     ctx_.stock->onTick(ctx_); // 周日股价也波动一格
+    if (const std::string& n = ctx_.stock->notice(); !n.empty())
+        rep_.lines.push_back("【股市】" + n);
 }
 
 void WeekSettlement::settleEnergy() {

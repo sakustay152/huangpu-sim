@@ -1,4 +1,4 @@
-# tools/gui_screenshot.ps1 - location backdrop & BGM verification shots
+# tools/gui_screenshot.ps1 - stock system v1.2.3 verification shots
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -29,13 +29,8 @@ function Shot([string]$path) {
 
 function Click([int]$cx, [int]$cy) {
     $lp = [IntPtr](($cy -shl 16) -bor ($cx -band 0xFFFF))
-    [void][W]::PostMessageW($script:hwnd, 0x0201, [IntPtr]1, $lp)  # WM_LBUTTONDOWN
+    [void][W]::PostMessageW($script:hwnd, 0x0201, [IntPtr]1, $lp)
     Start-Sleep -Milliseconds 400
-}
-
-function Key([int]$vk) {
-    [void][W]::PostMessageW($script:hwnd, 0x0100, [IntPtr]$vk, [IntPtr]0)  # WM_KEYDOWN
-    Start-Sleep -Milliseconds 300
 }
 
 $p = Start-Process -FilePath '.\huangpu_gui.exe' -PassThru
@@ -45,27 +40,17 @@ if ($p.HasExited) { throw 'app exited' }
 $script:hwnd = $p.MainWindowHandle
 if ($script:hwnd -eq [IntPtr]::Zero) { throw 'no main window' }
 
-# title -> new game -> event choice -> campus (dorm)
-Click 500 366
-Click 500 316
-Key 13
+# title -> load slot 3 (week 2, ~8 bars)
+Click 500 430
+Start-Sleep -Milliseconds 300
+Shot 'shot_saveload.png'
+Click 500 308          # slot 3
+Start-Sleep -Milliseconds 600
+# campus -> stock screen
+Click 742 515          # row2 col5
 Start-Sleep -Milliseconds 500
-Shot 'shot_loc_dorm.png'
-# move -> travel screen (backdrop strip) -> library
-Click 102 457
-Start-Sleep -Milliseconds 400
-Shot 'shot_travel.png'
-Click 500 365          # row4 = library
-Start-Sleep -Milliseconds 400
-Shot 'shot_loc_library.png'
-# move again -> westgate
-Click 102 457
-Click 500 419          # row5 = westgate
-Start-Sleep -Milliseconds 400
-Shot 'shot_loc_westgate.png'
-# stock screen keeps its own tension theme (track switch visible in log)
-Click 742 515
-Start-Sleep -Milliseconds 400
 Shot 'shot_stock.png'
+# buy 1000 (no confirm for small) -> stock with position + avg line
+Click 262 515          # row2 col2? that is 学股市知识... buy1000 is row1 col2 (262,513)
 Stop-Process -Id $p.Id -Force
 Write-Host 'DONE'

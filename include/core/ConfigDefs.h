@@ -97,6 +97,23 @@ struct BalanceDef {
     int caffeineStamina = 15;          // 咖啡提神恢复的体力（消耗 1 张咖啡券，不耗时间）
     int stockBarsKeep = 60;            // 保留的 K 线条数
     int stockIntraSteps = 6;           // 每根 K 线内部的子步数
+    // ---- 股市仿真细节（v1.2.3 优化） ----
+    double stockPriceLimit = 0.10;      // 涨跌停板幅度（±10%，收盘/最高/最低钳制）
+    std::vector<double> stockRegimeVol = {0.6, 1.0, 1.6}; // 波动率三态系数（平静/常态/狂热）
+    int stockSkillInsider = 80;         // 股力解锁：内幕嗅觉（被收割概率再降）
+    double stockBreakerThreshold = 0.08;// 熔断触发阈值（单根涨跌幅）
+    int stockBreakerBars = 2;           // 熔断冷静期 K 线数
+    double stockBreakerVolFactor = 0.5; // 冷静期波动系数
+    double stockGapChance = 0.35;       // 每日盘前跳空概率
+    double stockGapMax = 0.03;          // 盘前跳空最大幅度
+    double stockDivChance = 0.40;       // 周结算分红概率（持股时）
+    double stockDivMin = 0.005;         // 每股派息比例下限
+    double stockDivMax = 0.02;          // 每股派息比例上限
+    double stockCommissionRate = 0.0008;// 佣金费率（双边，替代旧 0.5% 单一费率）
+    int stockMinFee = 5;                // 最低佣金（元）
+    double stockStampTax = 0.001;       // 印花税（仅卖出）
+    double stockLoanRateX2 = 0.03;      // 杠杆 x2 周利率
+    double stockLoanRateX5 = 0.08;      // 杠杆 x5 周利率
     // ---- 体力（所有行动共用；昏迷扣上限，周结算恢复） ----
     int staminaMax = 100;
     int staminaStockCost = 15;         // 每次买卖耗体力

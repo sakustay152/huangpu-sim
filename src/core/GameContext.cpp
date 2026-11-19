@@ -68,12 +68,13 @@ bool GameContext::handleFaintAndAdvance(std::string& appendMsg) {
     return weekAdvanced;
 }
 
-// 新的一天统一入口：roll 天气 + 行情按天刷新
+// 新的一天统一入口：roll 天气 + 行情按天刷新 + 股市盘前跳空
 void GameContext::handleNewDay() {
     time->setWeather(rng.chance(config.balance().rainChance) ? 1 : 0);
     ITimeListener& marketListener = *market;
     marketListener.onDayTick();
     market->applyWeather(time->weather());
+    stock->onNewDay(*this); // 盘前跳空 + 快讯（每个新交易日一根跳空 K 线）
 }
 
 // 成就检测：条件复用 ConditionFactory（与事件/结局同一套体系）
