@@ -80,6 +80,8 @@ std::vector<SaveManager::SlotInfo> SaveManager::listSlots() const {
                 int money = ju::getOr(j["meta"], "money", 0);
                 std::string loc = ju::getOr<std::string>(j["meta"], "location", "?");
                 info.summary = "第" + std::to_string(week) + "周 · ¥" + std::to_string(money) + " · " + loc;
+                const int skill = ju::getOr(j["meta"], "skill", -1); // R15：摘要带股力
+                if (skill >= 0) info.summary += " · 股力" + std::to_string(skill);
             }
         } catch (...) {
             info.exists = false;

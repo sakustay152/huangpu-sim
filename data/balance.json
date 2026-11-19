@@ -29,6 +29,9 @@
   "trendAmp": 0.25,
   "noiseAmp": 0.06,
   "seasonAmp": 0.35,
+  "marketInflationPerWeek": 0.005,
+  "bulkDiscountRate": 0.95,
+  "bulkDiscountMinQty": 5,
 
   "kaoyanDiscount": 0.9,
   "innerTicketBonus": 1.25,

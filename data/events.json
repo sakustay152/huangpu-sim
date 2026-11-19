@@ -40,6 +40,25 @@
     ]
   },
   {
+    "id": "w16_sprint", "type": "fixed", "week": 16, "once": true,
+    "name": "期末冲刺动员",
+    "text": "第 16 周，最后一个教学周。辅导员在群里@了所有人：『下周进入考试周，请各位同学合理安排复习时间。也提醒大家：平时分越高，考场容错越大。』图书馆的灯，亮到比平时更晚。",
+    "choices": [
+      {
+        "text": "制定复习计划，提前收心",
+        "effects": [{ "type": "study", "delta": 6 }]
+      },
+      {
+        "text": "最后一波行情：把教材倒给备考的人",
+        "effects": [
+          { "type": "priceShock", "goods": "kaoyan_notes", "mult": 1.3, "days": 4 },
+          { "type": "priceShock", "goods": "used_book", "mult": 1.25, "days": 4 },
+          { "type": "priceShock", "goods": "print_credit", "mult": 1.3, "days": 4 }
+        ]
+      }
+    ]
+  },
+  {
     "id": "w17_exam1", "type": "fixed", "week": 17, "once": true,
     "name": "考试周 · 第一波",
     "text": "第 17 周，教学周结束，考试周开始。图书馆通宵自习室一座难求，咖啡券和打印额度成了硬通货——而你的账本，也翻到了最后几页。",

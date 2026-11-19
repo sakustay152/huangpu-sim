@@ -32,6 +32,9 @@ Json Player::toJson() const {
         {"stamina", energy_.toJson()},
         {"stockSkill", stockSkill_},
         {"ledger", ledger_},
+        {"incWork", incWork_}, {"incTip", incTip_},
+        {"incMarketBuy", incMarketBuy_}, {"incMarketSell", incMarketSell_},
+        {"incStock", incStock_}, {"incDiv", incDiv_},
     };
 }
 
@@ -48,4 +51,10 @@ void Player::fromJson(const Json& j) {
     if (j.contains("ledger") && j["ledger"].is_array())
         for (const auto& e : j["ledger"]) ledger_.push_back(e.get<std::string>());
     if (ledger_.size() > 200) ledger_.erase(ledger_.begin(), ledger_.begin() + static_cast<long>(ledger_.size() - 200));
+    incWork_ = ju::getOr(j, "incWork", incWork_);
+    incTip_ = ju::getOr(j, "incTip", incTip_);
+    incMarketBuy_ = ju::getOr(j, "incMarketBuy", incMarketBuy_);
+    incMarketSell_ = ju::getOr(j, "incMarketSell", incMarketSell_);
+    incStock_ = ju::getOr(j, "incStock", incStock_);
+    incDiv_ = ju::getOr(j, "incDiv", incDiv_);
 }

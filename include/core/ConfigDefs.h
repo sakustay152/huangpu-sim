@@ -61,6 +61,9 @@ struct BalanceDef {
     double trendAmp = 0.22;       // 周趋势幅度
     double noiseAmp = 0.06;       // 日噪声幅度
     double seasonAmp = 0.35;      // 需求期涨幅
+    double marketInflationPerWeek = 0.005; // R2：每周通胀（期末约 +8.5%）
+    double bulkDiscountRate = 0.95;        // R1：大宗交易折扣（单次 ≥ 阈值件）
+    int bulkDiscountMinQty = 5;           // R1：大宗折扣最低件数
 
     std::map<std::string, std::pair<int, int>> jobs; // 地点→打工日薪区间
     // ---- 打工岗位与体力（C，W3） ----

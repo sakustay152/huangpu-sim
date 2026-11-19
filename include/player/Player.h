@@ -48,6 +48,21 @@ public:
     void onTradeCompleted(const TradeCompletedEvent& e);
     const std::vector<std::string>& ledger() const { return ledger_; }
 
+    // ---- R10：收入构成统计（结局页/日志页脚展示） ----
+    void addIncomeWork(int v) { incWork_ += v; }        // 打工工资（不含小费）
+    void addIncomeTip(int v) { incTip_ += v; }          // 打工小费
+    void addIncomeMarketBuy(int v) { incMarketBuy_ += v; }  // 市场买入支出
+    void addIncomeMarketSell(int v) { incMarketSell_ += v; } // 市场卖出回款
+    void addIncomeStock(long long v) { incStock_ += v; }     // 股票已实现盈亏
+    void addIncomeDiv(long long v) { incDiv_ += v; }         // 股票分红
+    long long incomeWork() const { return incWork_; }
+    long long incomeTip() const { return incTip_; }
+    long long incomeMarketBuy() const { return incMarketBuy_; }
+    long long incomeMarketSell() const { return incMarketSell_; }
+    long long incomeMarketNet() const { return incMarketSell_ - incMarketBuy_; }
+    long long incomeStock() const { return incStock_; }
+    long long incomeDiv() const { return incDiv_; }
+
     Json toJson() const override;
     void fromJson(const Json& j) override;
 
@@ -59,4 +74,11 @@ private:
     int stockSkill_;            // 股力：决定 K 线倾向的成长数值
     int stockSkillMax_;
     std::vector<std::string> ledger_; // 最近流水（存档保留，上限截断）
+    // R10：收入构成（随存档走）
+    long long incWork_ = 0;
+    long long incTip_ = 0;
+    long long incMarketBuy_ = 0;
+    long long incMarketSell_ = 0;
+    long long incStock_ = 0;
+    long long incDiv_ = 0;
 };

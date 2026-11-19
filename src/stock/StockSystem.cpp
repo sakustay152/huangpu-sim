@@ -315,6 +315,7 @@ TradeResult StockSystem::sellAll(GameContext& ctx) {
     roundTrips_++;
     if (pnl >= 0) wins_++; else losses_++;
     realizedTotal_ += pnl;
+    ctx.player->addIncomeStock(pnl); // R10：股票已实现盈亏
     totalFees_ += fee;
     holdBars_ = 0;
     // R18 成就：单回合收益率 ≥50% 落袋（钻石手）

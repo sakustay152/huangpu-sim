@@ -32,6 +32,7 @@ JobResult JobSystem::work(GameContext& ctx) const {
     r.staminaCost = std::min(cost, ctx.player->energy().get()); // 扣到 0 为止，不为负
     ctx.player->energy().spend(r.staminaCost);
     ctx.player->wallet().add(r.pay);
+    ctx.player->addIncomeWork(r.pay); // R10：打工收入统计
 
     r.msg = r.jobName + "干了一天，工资 +¥" + std::to_string(r.pay);
     if (r.lowEnergy) r.msg += "（体力不支，只干出半份活）";

@@ -1,5 +1,5 @@
 // ============================================================
-// [main] GUI 完整版入口（组长 A · v1.2.3 本地版（股市 20 轮优化），不上传）
+// [main] GUI 完整版入口（组长 A · v1.2.4 本地版（整体 20 轮优化），不上传）
 // Win32 + GDI 窗口界面 + WinMM 程序化音频（BGM 循环 + 音效），
 // 复用与控制台完全相同的核心层（GameContext / Session / 命令 /
 // 周结算 / 结局判定 / 存档），只替换"屏幕层"。
@@ -806,10 +806,14 @@ public:
     bool loadGame(int slot, std::string& err) {
         Json data = saves.load(slot, &err);
         if (data.is_null()) return false;
+        // R17：坏档回滚 —— 读档前快照当前对局，解析中途抛异常则完整还原
+        const bool hadCtx = ctx != nullptr;
+        Json snapshot = hadCtx ? ctx->toJson() : Json();
+        Json rngJson = data.contains("rng") ? data["rng"] : Json();
         try {
             if (!ctx) ctx = std::make_unique<GameContext>(cfg, rng, bus);
             ctx->loadFromJson(data);
-            if (data.contains("rng")) rng.fromJson(data["rng"]);
+            if (!rngJson.is_null()) rng.fromJson(rngJson);
             evQueue_.clear();
             evCur_ = nullptr;
             repActive_ = false;
@@ -822,6 +826,14 @@ public:
             return true;
         } catch (const std::exception& e) {
             err = std::string("读档失败: ") + e.what();
+            if (hadCtx) {
+                try {
+                    ctx->loadFromJson(snapshot); // 回滚到读档前状态
+                } catch (...) { /* 双重失败：保持现状，UI 显示错误即可 */ }
+            } else {
+                ctx.reset(); // 没有旧局可回滚 → 干净回到标题
+                sc = SC_TITLE;
+            }
             return false;
         }
     }
@@ -836,6 +848,7 @@ public:
         data["rng"] = rng.toJson();
         data["meta"]["week"] = ctx->time->week();
         data["meta"]["money"] = ctx->player->wallet().get();
+        data["meta"]["skill"] = ctx->player->stockSkill(); // R15：摘要显示股力
         return saves.save(slot, data, &err);
     }
 
@@ -1148,7 +1161,10 @@ static void drawTopBar(Canvas& cv) {
     cv.bar(x, 18, 120, 16, ratio, stamCol);
     std::string stam = "体力 " + std::to_string(c->player->energy().get()) + "/" +
                        std::to_string(c->player->energy().max());
-    cv.textN(x, 38, stam, kPal[ui::C_DIM], cv.fS);
+    // R13：体力 < 20 时闪烁警告（0.5s 周期）
+    const bool blink = ratio < 0.2 && (GetTickCount() / 500) % 2 == 0;
+    cv.textN(x, 38, blink ? "⚠ 体力告急！快去睡觉" : stam,
+             blink ? kPal[ui::C_RED] : kPal[ui::C_DIM], cv.fS);
     x += 140;
     std::string right = "平时分 " + std::to_string(c->player->studyScore()) +
                         " · 股力 " + std::to_string(c->player->stockSkill()) +
@@ -1198,8 +1214,8 @@ static void drawTitle(Canvas& cv) {
     cv.button(bx, 404, 280, 52, "读取存档", B_TITLE_LOAD);
     cv.button(bx, 468, 280, 52, "玩法说明", B_TITLE_HELP);
     cv.button(bx, 532, 280, 52, "退出", B_TITLE_EXIT);
-    cv.text((ui::kW - cv.textW(L"v1.2.3 · GUI 完整版（股市 20 轮优化）· 面向对象程序设计课程项目", cv.fS)) / 2,
-            640, L"v1.2.3 · GUI 完整版（股市 20 轮优化）· 面向对象程序设计课程项目",
+    cv.text((ui::kW - cv.textW(L"v1.2.4 · GUI 完整版（整体 20 轮优化）· 面向对象程序设计课程项目", cv.fS)) / 2,
+            640, L"v1.2.4 · GUI 完整版（整体 20 轮优化）· 面向对象程序设计课程项目",
             kPal[ui::C_DIM], cv.fS);
 }
 
@@ -1358,6 +1374,19 @@ static void drawLocationBackdrop(Canvas& cv, const std::string& locId, const REC
         boxF(0.09, 0.72, 0.19, 0.78, RGB(214, 204, 184), RGB(160, 150, 130));
         ellF(0.48, 0.90, 0.10, RGB(94, 62, 40), RGB(120, 84, 54));
     }
+    // R12：雨天 —— 场景上叠加斜雨丝（确定性分布，无随机）
+    if (g_app && g_app->ctx && g_app->ctx->time->weather() == 1) {
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(118, 148, 190));
+        auto op = SelectObject(dc, pen);
+        for (int i = 0; i < 34; ++i) {
+            const double fx = ((i * 73 + 11) % 100) / 100.0;
+            const double fy = ((i * 37 + 5) % 100) / 100.0;
+            MoveToEx(dc, rx(fx), ry(fy), nullptr);
+            LineTo(dc, rx(fx + 0.018), ry(fy + 0.18));
+        }
+        SelectObject(dc, op);
+        DeleteObject(pen);
+    }
     // 细边框收尾
     HBRUSH fr = CreateSolidBrush(RGB(70, 78, 100));
     FrameRect(dc, &a, fr);
@@ -1368,6 +1397,18 @@ static void drawCampus(Canvas& cv) {
     GuiApp& app = *g_app;
     GameContext* c = app.ctx.get();
     drawTopBar(cv);
+    // R16：动态窗口标题（随周数/地点变化）
+    {
+        const LocationDef* locT = c->config.location(c->locationId);
+        std::string wt = "《黄埔江上又一人》· 第" + std::to_string(c->time->week()) + "周 · " +
+                         (locT ? locT->name : c->locationId) +
+                         " — GUI 完整版 v1.2.4";
+        static std::wstring lastTitle;
+        if (lastTitle != toW(wt)) {
+            lastTitle = toW(wt);
+            if (g_hwnd) SetWindowTextW(g_hwnd, lastTitle.c_str());
+        }
+    }
     // 地点氛围底色 + 场景视窗（不同地点不同背景，R12）
     RECT full{0, 0, ui::kW, ui::kH};
     cv.fill(full, locationAmbient(c->locationId));
@@ -2032,6 +2073,28 @@ static void drawLog(Canvas& cv) {
             y += 26;
         }
     }
+    // R11：统计页脚 —— 收入构成 + 成就数
+    if (g_app->ctx) {
+        GameContext* c = g_app->ctx.get();
+        int achGot = 0;
+        for (const auto& a : c->config.achievements())
+            if (c->flags->has("ach_" + a.id)) ++achGot;
+        const int yStats = ui::kH - 108;
+        RECT box{28, yStats, ui::kW - 28, yStats + 48};
+        cv.fill(box, RGB(22, 26, 36));
+        cv.textN(40, yStats + 6, "学期统计：打工 +¥" + fmtMoney(static_cast<int>(c->player->incomeWork())) +
+                 "（小费 +¥" + fmtMoney(static_cast<int>(c->player->incomeTip())) + "）· 市场净 " +
+                 (c->player->incomeMarketNet() >= 0 ? "+" : "") +
+                 fmtMoney(static_cast<int>(c->player->incomeMarketNet())),
+                 kPal[ui::C_TEXT], cv.fS);
+        cv.textN(40, yStats + 26,
+                 std::string("股市 ") + (c->player->incomeStock() >= 0 ? "+" : "") +
+                     fmtMoney(static_cast<int>(c->player->incomeStock())) + " · 分红 +¥" +
+                     fmtMoney(static_cast<int>(c->player->incomeDiv())) + " · 成就 " +
+                     std::to_string(achGot) + "/" +
+                     std::to_string(c->config.achievements().size()),
+                 kPal[ui::C_TEXT], cv.fS);
+    }
     cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
 }
 
@@ -2042,16 +2105,16 @@ static void drawHelp(Canvas& cv) {
         "· 一学期 16 个教学周 + 第 17、18 周考试周（共 18 周）；每天 8:00 起床，24 小时制。",
         "· 行动按 小时+体力 计费（按钮下有标注）：移动 1h、学习/社交/学股市 2h、打工 8h。",
         "· 24:00 后仍不睡，熬过凌晨 2 点会昏迷 —— 送校医院扣钱并降低体力上限！",
-        "· 22:00 后顶部时钟会变红提醒；回宿舍睡觉推进到次日 8 点，睡满 8 小时回满体力。",
-        "· 学习 +3 平时分（考试周冲刺加成）；社交三选一（+5/0/-5 不显示分值）+ 专属送礼。",
-        "· 每周结算：没聊过天的 NPC 好感 -2；天气每天随机，雨天雨伞涨价、移动更累。",
-        "· 市场每天随机一个「地点 × 商品」75 折特惠；持有列显示浮动盈亏。",
-        "· 炒股：K 线（红涨绿跌）+ 鼠标交易，耗体力不耗时；杠杆爆仓欠债 ≥ ¥3000 → 《破产清算》。",
-        "· 咖啡提神：炒股屏消耗 1 张咖啡券 +15 体力，不耗时间。",
-        "· 成就：达标自动弹提示；已解锁显示描述与获取条件，未解锁只见名字。",
-        "· 消息日志：校园右下按钮或 L 键，查看最近 30 条行动记录。",
-        "· 快捷键：校园 1-6/7背包/8快进/9存档/0读档/x炒股/a成就/h帮助/l日志/q回标题。",
-        "· 音频：M 静音，+/- 调音量；炒股屏自动切换紧张主题 BGM；设置自动保存。",
+        "· 22:00 后顶部时钟变红；体力 <20 闪烁警告；F1 帮助 / F2 消息日志 / M 静音 / +− 音量。",
+        "· 学习有 10% 概率进入心流（额外 +2 分）；打工 15% 概率收到 ¥20-50 小费。",
+        "· 社交疲劳：同一天对同一 NPC 第二次社交，好感收益减半；生日周好感双倍。",
+        "· 室友好感 ≥60 → 每周两条情报；好感 ≥80 的 NPC 每周可能回赠专属礼物。",
+        "· 市场每周通胀 5‰（期末约 +8.5%）；单次买入 ≥10 件享 95 折大宗折扣。",
+        "· 炒股：涨跌停 ±10%、成交量柱、MA5/10/20 均线、熔断冷静期、盘前跳空快讯、周分红。",
+        "· 炒股费率：佣金 0.08%（最低 ¥5）+ 印花税 0.1%（卖）；杠杆 x2 周息 3%、x5 周息 8%。",
+        "· 杠杆爆仓欠债 ≥ ¥3000 → 《破产清算》；追保预警：净值跌破本金 60%/35%。",
+        "· 成就 9 个：达标自动弹提示；已解锁显示描述与条件，未解锁只见名字。",
+        "· 消息日志：校园右下按钮或 F2/L 键，含学期收入统计页脚。",
         "· 情报来自室友，每周一条，80% 准确 —— 剩下的 20% 就是人生。",
     };
     int y = 130;
@@ -2153,11 +2216,20 @@ static void drawEnding(Canvas& cv) {
     std::string stat3 = "好感：室友 " + std::to_string(c->npcs->affinity("roommate")) +
                         " · 学长 " + std::to_string(c->npcs->affinity("senior")) +
                         " · 学姐 " + std::to_string(c->npcs->affinity("xuejie"));
+    // R10：收入四线构成
+    std::string stat4 = "收入构成：打工 +¥" + fmtMoney(static_cast<int>(c->player->incomeWork())) +
+                        "（小费 +¥" + fmtMoney(static_cast<int>(c->player->incomeTip())) + "）· 市场净 " +
+                        (c->player->incomeMarketNet() >= 0 ? "+" : "") +
+                        fmtMoney(static_cast<int>(c->player->incomeMarketNet())) +
+                        " · 股市 " + std::string(c->player->incomeStock() >= 0 ? "+" : "") +
+                        fmtMoney(static_cast<int>(c->player->incomeStock())) +
+                        " · 分红 +¥" + fmtMoney(static_cast<int>(c->player->incomeDiv()));
     cv.textN(dlg.left + 24, y, stat1, kPal[ui::C_CYAN], cv.fM);
     cv.textN(dlg.left + 24, y + 24, stat2, kPal[ui::C_TEXT], cv.fM);
     cv.textN(dlg.left + 24, y + 48, stat3, kPal[ui::C_TEXT], cv.fM);
+    cv.textN(dlg.left + 24, y + 72, stat4, kPal[ui::C_DIM], cv.fS);
     if (c->flags->has("bankrupt"))
-        cv.textN(dlg.left + 24, y + 72,
+        cv.textN(dlg.left + 24, y + 96,
                  "债务状况：欠债 ¥" + std::to_string(-c->player->wallet().get()) + " —— 征信已破产",
                  kPal[ui::C_RED], cv.fM);
     cv.button(dlg.left + 24, dlg.bottom - 64, 240, 46, "继续", B_END_NEXT);
@@ -2491,6 +2563,8 @@ static void onKey(WPARAM vk) {
         invalidate();
         return;
     }
+    if (vk == VK_F1 && app.ctx) { onButton(B_C_HELP, 0); return; } // R14：F1 帮助
+    if (vk == VK_F2 && app.ctx) { onButton(B_C_LOG, 0); return; }  // R14：F2 日志
     if (vk == VK_OEM_PLUS || vk == VK_ADD) { // R5：音量 +
         audio::setVolume(audio::g_volume + 1);
         app.saveGuiConfig();
@@ -2602,7 +2676,11 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KEYDOWN:
         onKey(wp);
         return 0;
+    case WM_TIMER: // R13：心跳重绘（闪烁动画）
+        if (g_app && g_app->ctx) invalidate();
+        return 0;
     case WM_DESTROY:
+        KillTimer(hwnd, 1);
         PostQuitMessage(0);
         return 0;
     }
@@ -2745,6 +2823,64 @@ static int runSelfTest() {
             sfCheck(limitOk, "全部 K 线收盘涨跌幅 ≤ ±10%（涨跌停板）");
         }
 
+        // 12g. 整体版新机制（大宗折扣/通胀/情报翻倍/生日周/社交疲劳/坏档守门）
+        {
+            auto drain = [&app]() { // 随机事件弹窗排空（避免阻塞后续 performAction）
+                while (app.evCur_) app.closeEvent();
+            };
+            // R2 通胀：week1 → week18 同参数比价（期间不重摇噪声/趋势）
+            app.ctx->market->syncWeek(1);
+            const int p1 = app.ctx->market->buyPrice("store", "coffee_ticket");
+            app.ctx->market->syncWeek(18);
+            const int p18 = app.ctx->market->buyPrice("store", "coffee_ticket");
+            sfCheck(p18 > p1, "通货膨胀：期末物价高于期初");
+            app.ctx->market->syncWeek(app.ctx->time->week());
+            // R3 好友密报：追加后情报 2 条
+            app.ctx->market->rollRumor();
+            app.ctx->market->rollExtraRumor();
+            sfCheck(app.ctx->market->rumorTexts().size() == 2, "好友密报 → 情报两条");
+            // R6 生日周：确定性 + 区间合法
+            sfCheck(NpcSystem::birthWeek("roommate") == NpcSystem::birthWeek("roommate") &&
+                        NpcSystem::birthWeek("roommate") >= 1 &&
+                        NpcSystem::birthWeek("roommate") <= 16,
+                    "NPC 生日周确定性散列（1..16）");
+            // R1 大宗折扣：去超市买入 10+ 件享受 95 折
+            app.performAction(std::make_unique<MoveCommand>("store"));
+            drain();
+            bool bulkTested = false;
+            for (const auto& li : app.ctx->market->listAt(app.ctx->locationId)) {
+                if (!li.canBuy || li.quotaLeft < 5 || li.buyPrice < 3) continue;
+                if (app.ctx->player->wallet().get() < li.buyPrice * 5) continue;
+                TradeResult rb = app.ctx->trade->buy(*app.ctx, li.goods->id, 5);
+                if (!rb.ok) {
+                    std::cout << "  [dbg] 大宗尝试 " << li.goods->id << " 失败: " << rb.msg << "\n";
+                    continue;
+                }
+                bulkTested = rb.msg.find("大宗折扣") != std::string::npos;
+                if (!bulkTested)
+                    std::cout << "  [dbg] 大宗尝试 " << li.goods->id << " 成功但无折扣标记: " << rb.msg << "\n";
+                break;
+            }
+            sfCheck(bulkTested, "单次买入 ≥5 件触发大宗折扣 95 折");
+            // R5 社交疲劳：回宿舍对室友连聊两次，第二次收益不高于第一次
+            app.performAction(std::make_unique<MoveCommand>("dorm"));
+            drain();
+            const int aff0 = app.ctx->npcs->affinity("roommate");
+            const SocialPickCommand s1("roommate", "闲聊一", 5);
+            s1.execute(*app.ctx);
+            const int aff1 = app.ctx->npcs->affinity("roommate");
+            const SocialPickCommand s2("roommate", "闲聊二", 5);
+            s2.execute(*app.ctx);
+            const int aff2 = app.ctx->npcs->affinity("roommate");
+            sfCheck((aff1 - aff0) >= (aff2 - aff1), "社交疲劳：同一天第二次收益不增");
+            // R17 坏档守门：读失败/空槽不影响当前对局
+            const int moneyNow = app.ctx->player->wallet().get();
+            std::string err2;
+            if (app.saves.load(5, &err2).is_null()) sfCheck(!app.loadGame(5, err2), "空槽读档安全失败");
+            else app.saves.remove(5, &err2);
+            sfCheck(app.ctx->player->wallet().get() == moneyNow, "读档失败不影响当前对局");
+        }
+
         // 12b. 消息日志（R3）+ BGM 跟随地点（不同地点不同主题）
         const size_t logBefore = app.msgLog_.size();
         app.performAction(std::make_unique<StudyCommand>());
@@ -2752,8 +2888,10 @@ static int runSelfTest() {
         sfCheck(app.msgLog_.size() <= 30, "消息日志上限 30 条");
         sfCheck(audio::g_currentTrack == "campus", "宿舍 → 校园默认主题");
         app.performAction(std::make_unique<MoveCommand>("library"));
+        while (app.evCur_) app.closeEvent(); // 随机事件排空（不阻塞后续行动）
         sfCheck(audio::g_currentTrack == "library", "移动到图书馆 → BGM 换图书馆主题");
         app.performAction(std::make_unique<MoveCommand>("dorm"));
+        while (app.evCur_) app.closeEvent();
         sfCheck(audio::g_currentTrack == "campus", "回宿舍 → BGM 换回校园主题");
 
         // 12c. GUI 配置持久化（R6）
@@ -2866,7 +3004,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         RECT wr{0, 0, ui::kW, ui::kH};
         AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX), FALSE);
         g_hwnd = CreateWindowW(wc.lpszClassName,
-                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.3",
+                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.4",
                                WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX),
                                CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top,
@@ -2886,6 +3024,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         ShowWindow(g_hwnd, nShow);
         UpdateWindow(g_hwnd);
         invalidate();
+        SetTimer(g_hwnd, 1, 500, nullptr); // R13：500ms 心跳（低体力闪烁等动画驱动）
 
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

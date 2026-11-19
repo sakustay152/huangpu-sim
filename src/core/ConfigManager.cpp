@@ -36,6 +36,24 @@ ConfigManager::ConfigManager(const std::string& dataDir) : dataDir_(dataDir) {
         if (kv.first != "default" && !location(kv.first))
             fail("balance.json jobStamina 引用了不存在的地点 " + kv.first);
     if (balance_.weeks <= 0) fail("周数必须为正");
+    // R18：股市/市场数值合法性（fail fast，配置错误启动即暴露）
+    if (balance_.stockPriceLimit <= 0 || balance_.stockPriceLimit > 0.25)
+        fail("balance.json stockPriceLimit 必须在 (0, 0.25] 内");
+    if (balance_.stockDivMin > balance_.stockDivMax)
+        fail("balance.json stockDivMin 不能大于 stockDivMax");
+    if (balance_.stockCommissionRate < 0 || balance_.stockStampTax < 0 ||
+        balance_.stockMinFee < 0)
+        fail("balance.json 费率/最低手续费不能为负");
+    if (balance_.stockLoanRateX2 < 0 || balance_.stockLoanRateX5 < 0 ||
+        balance_.stockLoanWeeklyRate < 0)
+        fail("balance.json 融资利率不能为负");
+    if (balance_.stockBreakerThreshold <= 0 || balance_.stockBreakerThreshold > 0.5)
+        fail("balance.json stockBreakerThreshold 必须在 (0, 0.5] 内");
+    if (balance_.stockBreakerBars < 0) fail("balance.json stockBreakerBars 不能为负");
+    if (balance_.marketInflationPerWeek < 0) fail("balance.json 通胀率不能为负");
+    if (balance_.bulkDiscountRate <= 0 || balance_.bulkDiscountRate > 1)
+        fail("balance.json bulkDiscountRate 必须在 (0, 1] 内");
+    if (balance_.bulkDiscountMinQty < 1) fail("balance.json bulkDiscountMinQty 必须 ≥1");
     for (const auto& [npcId, pool] : socialPools_) {
         if (!npc(npcId)) fail("social.json 引用了不存在的 NPC " + npcId);
         if (pool.positive.empty() || pool.neutral.empty() || pool.negative.empty())
@@ -132,6 +150,9 @@ void ConfigManager::loadBalance() {
     balance_.stockStampTax       = ju::getOr(j, "stockStampTax", 0.001);
     balance_.stockLoanRateX2     = ju::getOr(j, "stockLoanRateX2", 0.03);
     balance_.stockLoanRateX5     = ju::getOr(j, "stockLoanRateX5", 0.08);
+    balance_.marketInflationPerWeek = ju::getOr(j, "marketInflationPerWeek", 0.005);
+    balance_.bulkDiscountRate    = ju::getOr(j, "bulkDiscountRate", 0.95);
+    balance_.bulkDiscountMinQty  = ju::getOr(j, "bulkDiscountMinQty", 5);
 
     // 体力
     balance_.staminaMax           = ju::getOr(j, "staminaMax", 100);

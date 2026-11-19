@@ -816,6 +816,14 @@ void EndingScreen::draw() {
          " ｜ 学长 " + std::to_string(c->npcs->affinity("senior")) +
          " ｜ 学姐 " + std::to_string(c->npcs->affinity("xuejie")));
     line("本学期交易笔数：" + std::to_string(c->player->ledger().size()));
+    // R10：收入四线构成
+    line("收入构成：打工 +¥" + std::to_string(c->player->incomeWork()) +
+         "（小费 +¥" + std::to_string(c->player->incomeTip()) + "）· 市场净 " +
+         (c->player->incomeMarketNet() >= 0 ? "+" : "") +
+         std::to_string(c->player->incomeMarketNet()) +
+         " · 股市 " + (c->player->incomeStock() >= 0 ? "+" : "") +
+         std::to_string(c->player->incomeStock()) +
+         " · 分红 +¥" + std::to_string(c->player->incomeDiv()));
     rule();
     line("[任意键] 继续");
 }

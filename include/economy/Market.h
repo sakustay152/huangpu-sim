@@ -66,6 +66,8 @@ public:
 
     // 摇一条下周情报（周结算时调用）；文本用 rumorTexts() 取
     void rollRumor();
+    // R3：好友密报 —— 室友好感 ≥60 时追加第二条情报（只展示，不改待定趋势）
+    void rollExtraRumor();
     const std::vector<std::string>& rumorTexts() const { return rumorTexts_; }
 
     // ---- ISaveable ----
