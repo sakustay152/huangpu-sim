@@ -1,5 +1,5 @@
 // ============================================================
-// [main] GUI 完整版入口（组长 A · v1.2.1 本地版（10 轮优化），不上传）
+// [main] GUI 完整版入口（组长 A · v1.2.2 本地版（地点场景 + 专属 BGM），不上传）
 // Win32 + GDI 窗口界面 + WinMM 程序化音频（BGM 循环 + 音效），
 // 复用与控制台完全相同的核心层（GameContext / Session / 命令 /
 // 周结算 / 结局判定 / 存档），只替换"屏幕层"。
@@ -163,10 +163,15 @@ static bool g_ready = false;
 static bool g_muted = false;
 static HWAVEOUT g_hWave = nullptr;
 static WAVEHDR g_hdr{};
-static std::vector<BYTE> g_bgm;        // 当前 BGM 循环缓冲（waveOut 持有引用，必须常驻）
-static std::vector<BYTE> g_bgmStock;   // R5：炒股主题 BGM 缓冲
-static std::string g_currentTrack = "campus"; // R5：当前音轨名
-static int g_volume = 2;               // R5：音量档位 0..4
+static std::vector<BYTE> g_bgm;         // 宿舍/校园默认主题 BGM 循环缓冲（常驻）
+static std::vector<BYTE> g_bgmStock;    // 炒股主题 BGM 缓冲
+static std::vector<BYTE> g_bgmCanteen;  // 地点主题：第一食堂
+static std::vector<BYTE> g_bgmStore;    // 地点主题：教育超市
+static std::vector<BYTE> g_bgmLibrary;  // 地点主题：图书馆
+static std::vector<BYTE> g_bgmWestgate; // 地点主题：西门夜市
+static std::vector<BYTE> g_bgmClub;     // 地点主题：大学生活动中心
+static std::string g_currentTrack = "campus"; // 当前音轨名（campus=宿舍/校园默认）
+static int g_volume = 2;                // 音量档位 0..4
 
 static void buildSfx() {
     auto mk = [&](const char* name, double ms,
@@ -255,6 +260,138 @@ static void buildStockBgm() {
     g_bgmStock = riff(p.s);
 }
 
+// ============================================================
+// 地点专属 BGM（不同地点不同旋律，切换地点自动换曲）
+// ============================================================
+
+// 第一食堂：C 大调小圆舞曲，明快温饱感
+static void buildCanteenBgm() {
+    const double bpm = 104.0;
+    const double bar = 3.0 * 60.0 / bpm; // 3/4 拍
+    Pcm p;
+    p.resize(static_cast<size_t>(8 * bar * kRate));
+    std::vector<Note> melody = {
+        {76, 1, 1, 0.09}, {79, 1, 1, 0.09}, {84, 1, 1, 0.09},
+        {81, 1, 1, 0.09}, {77, 1, 1, 0.09}, {84, 1, 1, 0.09},
+        {79, 1, 1, 0.09}, {76, 1, 1, 0.09}, {79, 1, 1, 0.09},
+        {84, 2, 1, 0.09}, {0, 1, 0, 0},
+        {81, 1, 1, 0.09}, {77, 1, 1, 0.09}, {74, 1, 1, 0.09},
+        {79, 1, 1, 0.09}, {76, 1, 1, 0.09}, {72, 1, 1, 0.09},
+        {74, 1, 1, 0.09}, {76, 1, 1, 0.09}, {79, 1, 1, 0.09},
+        {72, 2, 1, 0.09}, {0, 1, 0, 0},
+    };
+    const double roots[] = {48, 53, 55, 48, 45, 53, 48, 48};
+    std::vector<Note> bass;
+    for (double r : roots) {
+        bass.push_back({r, 2, 1, 0.07});
+        bass.push_back({r + 7, 1, 1, 0.05});
+    }
+    addNotes(p, 0, bpm, melody);
+    addNotes(p, 0, bpm, bass);
+    g_bgmCanteen = riff(p.s);
+}
+
+// 教育超市：断奏轻快（短音符跳跳糖）
+static void buildStoreBgm() {
+    const double bpm = 112.0;
+    const double bar = 4.0 * 60.0 / bpm;
+    Pcm p;
+    p.resize(static_cast<size_t>(8 * bar * kRate));
+    std::vector<Note> melody;
+    const double seq[] = {72, 76, 79, 76, 72, 76, 79, 84,
+                          74, 77, 81, 77, 74, 77, 81, 86,
+                          76, 79, 83, 79, 76, 79, 83, 88,
+                          84, 79, 76, 72, 79, 76, 72, 67};
+    for (int i = 0; i < 32; ++i)
+        melody.push_back({seq[i], i % 8 == 7 ? 1.0 : 0.5, 1, 0.08});
+    const double roots[] = {48, 50, 52, 48, 48, 50, 52, 53};
+    std::vector<Note> bass;
+    for (double r : roots) {
+        bass.push_back({r, 2, 1, 0.06});
+        bass.push_back({r + 12, 2, 1, 0.05});
+    }
+    addNotes(p, 0, bpm, melody);
+    addNotes(p, 0, bpm, bass);
+    g_bgmStore = riff(p.s);
+}
+
+// 图书馆：静谧稀疏（长音 + 大量留白，音量很低）
+static void buildLibraryBgm() {
+    const double bpm = 70.0;
+    const double bar = 4.0 * 60.0 / bpm;
+    Pcm p;
+    p.resize(static_cast<size_t>(8 * bar * kRate));
+    std::vector<Note> melody = {
+        {60, 2, 0, 0.055}, {0, 1, 0, 0}, {64, 2, 0, 0.055}, {0, 1, 0, 0},
+        {67, 2, 0, 0.055}, {0, 1, 0, 0}, {72, 2, 0, 0.055}, {0, 1, 0, 0},
+        {71, 2, 0, 0.055}, {0, 1, 0, 0}, {67, 2, 0, 0.055}, {0, 1, 0, 0},
+        {64, 2, 0, 0.055}, {0, 1, 0, 0}, {60, 3, 0, 0.055}, {0, 5, 0, 0},
+    };
+    addNotes(p, 0, bpm, melody);
+    g_bgmLibrary = riff(p.s);
+}
+
+// 西门夜市：小调疾走 + 烟火气（方波快跑）
+static void buildWestgateBgm() {
+    const double bpm = 132.0;
+    const double bar = 4.0 * 60.0 / bpm;
+    Pcm p;
+    p.resize(static_cast<size_t>(8 * bar * kRate));
+    std::vector<Note> melody;
+    const double run[] = {69, 72, 74, 76, 79, 76, 74, 72,
+                          69, 72, 74, 79, 81, 79, 76, 74,
+                          72, 74, 76, 79, 81, 84, 81, 79,
+                          76, 74, 72, 69, 67, 69, 72, 74,
+                          69, 72, 74, 76, 79, 76, 74, 72,
+                          69, 72, 74, 79, 81, 79, 76, 74,
+                          72, 76, 79, 84, 81, 79, 76, 74,
+                          72, 69, 67, 69, 72, 74, 72, 69};
+    for (int i = 0; i < 64; ++i)
+        melody.push_back({run[i], 0.5, 2, 0.065});
+    const double roots[] = {45, 45, 41, 43, 45, 45, 43, 41};
+    std::vector<Note> bass;
+    for (double r : roots) {
+        bass.push_back({r, 2, 1, 0.07});
+        bass.push_back({r + 7, 2, 1, 0.05});
+    }
+    addNotes(p, 0, bpm, melody);
+    addNotes(p, 0, bpm, bass);
+    g_bgmWestgate = riff(p.s);
+}
+
+// 大学生活动中心：电子琶音劲舞（方波 16 分音 + 稳贝斯）
+static void buildClubBgm() {
+    const double bpm = 128.0;
+    const double bar = 4.0 * 60.0 / bpm;
+    Pcm p;
+    p.resize(static_cast<size_t>(8 * bar * kRate));
+    // 每小节一个和弦：Am F C G ×2，琶音 [0,3,7,12] 半音循环
+    const double bases[] = {69, 65, 72, 67, 69, 65, 72, 67};
+    std::vector<Note> melody;
+    for (int bar = 0; bar < 8; ++bar)
+        for (int i = 0; i < 16; ++i) {
+            const double semi[] = {0, 3, 7, 12};
+            melody.push_back({bases[bar] + semi[i % 4] + (i >= 8 ? 12 : 0), 0.25, 2, 0.05});
+        }
+    const double roots[] = {45, 41, 48, 43, 45, 41, 48, 43};
+    std::vector<Note> bass;
+    for (double r : roots)
+        for (int i = 0; i < 4; ++i) bass.push_back({r, 1, 1, 0.07});
+    addNotes(p, 0, bpm, melody);
+    addNotes(p, 0, bpm, bass);
+    g_bgmClub = riff(p.s);
+}
+
+// 地点 → 音轨名（宿舍/未知地点用校园默认主题）
+static const char* trackForLocation(const std::string& locId) {
+    if (locId == "canteen") return "canteen";
+    if (locId == "store") return "store";
+    if (locId == "library") return "library";
+    if (locId == "westgate") return "westgate";
+    if (locId == "club") return "club";
+    return "campus"; // dorm 与兜底
+}
+
 static void play(const std::string& name) {
     if (!g_ready || g_muted) return;
     auto it = g_sfx.find(name);
@@ -294,12 +431,24 @@ static bool startBgm() {
     return true;
 }
 
-// R5：音轨切换（campus/stock）—— 同名跳过；炒股屏紧张主题
+// 音轨名 → 缓冲（campus=宿舍/校园默认主题；其余为各地点专属主题）
+static const std::vector<BYTE>& bgmBuffer(const std::string& name) {
+    if (name == "stock") return g_bgmStock;
+    if (name == "canteen") return g_bgmCanteen;
+    if (name == "store") return g_bgmStore;
+    if (name == "library") return g_bgmLibrary;
+    if (name == "westgate") return g_bgmWestgate;
+    if (name == "club") return g_bgmClub;
+    return g_bgm;
+}
+
+// 音轨切换（同名跳过）：无论音频是否就绪都记录当前音轨名，
+// 就绪且设备可用时热切换 waveOut 缓冲（地点/炒股主题）
 static void switchTrack(const std::string& name) {
-    if (!g_ready || name == g_currentTrack) return;
+    if (name == g_currentTrack) return;
     g_currentTrack = name;
-    if (!g_hWave) return;
-    const std::vector<BYTE>& buf = (name == "stock") ? g_bgmStock : g_bgm;
+    if (!g_ready || !g_hWave) return;
+    const std::vector<BYTE>& buf = bgmBuffer(name);
     if (buf.empty()) return;
     waveOutReset(g_hWave);
     waveOutUnprepareHeader(g_hWave, &g_hdr, sizeof(g_hdr));
@@ -330,7 +479,12 @@ static void init() {
     if (g_ready) return;
     buildSfx();
     buildBgm();
-    buildStockBgm(); // R5：炒股主题
+    buildStockBgm();
+    buildCanteenBgm();
+    buildStoreBgm();
+    buildLibraryBgm();
+    buildWestgateBgm();
+    buildClubBgm(); // 地点专属主题
     g_ready = true;
     startBgm();
 }
@@ -600,6 +754,12 @@ public:
     bool endingActive() const { return ending_ != nullptr; }
     bool modalActive() const { return endingActive() || repActive_ || evCur_; }
 
+    // BGM 跟随地点（不同地点不同主题曲；炒股屏主题优先，离开后自动回落）
+    void syncBgmToLocation() {
+        if (!ctx || sc == SC_STOCK) return;
+        audio::switchTrack(audio::trackForLocation(ctx->locationId));
+    }
+
     // ---- 流程（与 Game.cpp 同一套编排） ----
     void newGame() {
         ctx = std::make_unique<GameContext>(cfg, rng, bus);
@@ -619,6 +779,7 @@ public:
                             "24:00 前回宿舍睡觉（熬过凌晨 2 点会昏迷）；校园按钮下有耗时/体力标注。";
         for (const GameEvent* ev : ctx->events->fixedForWeek(1, *ctx)) evQueue_.push_back(ev);
         audio::play("settle");
+        syncBgmToLocation(); // 开局在宿舍 → 校园主题
         popNextEvent();
     }
 
@@ -636,6 +797,7 @@ public:
             endingPage_ = 0;
             endAfterRep_ = false;
             sc = SC_CAMPUS;
+            syncBgmToLocation(); // 读档后按存档地点换曲
             popNextEvent();
             return true;
         } catch (const std::exception& e) {
@@ -672,6 +834,7 @@ public:
             audio::play("achieve");
         }
         if (out.weekAdvanced && !c->time->isSemesterOver()) requestEndWeek();
+        syncBgmToLocation(); // 移动/昏迷回宿舍等地点变化 → 换地点主题
         popNextEvent();
     }
 
@@ -882,6 +1045,7 @@ public:
             mkFeedback_ += "\n🏆 成就解锁：" + name;
             audio::play("achieve");
         }
+        syncBgmToLocation(); // 昏迷送回宿舍等地点变化 → 换地点主题
     }
 };
 
@@ -982,15 +1146,175 @@ static void drawTitle(Canvas& cv) {
     cv.button(bx, 404, 280, 52, "读取存档", B_TITLE_LOAD);
     cv.button(bx, 468, 280, 52, "玩法说明", B_TITLE_HELP);
     cv.button(bx, 532, 280, 52, "退出", B_TITLE_EXIT);
-    cv.text((ui::kW - cv.textW(L"v1.2.1 · GUI 完整版（窗口界面 + 音频）· 面向对象程序设计课程项目", cv.fS)) / 2,
-            640, L"v1.2.1 · GUI 完整版（窗口界面 + 音频）· 面向对象程序设计课程项目",
+    cv.text((ui::kW - cv.textW(L"v1.2.2 · GUI 完整版（地点场景 + 专属 BGM）· 面向对象程序设计课程项目", cv.fS)) / 2,
+            640, L"v1.2.2 · GUI 完整版（地点场景 + 专属 BGM）· 面向对象程序设计课程项目",
             kPal[ui::C_DIM], cv.fS);
+}
+
+// ============================================================
+// 地点场景背景（不同地点不同画面；GDI 程序化绘制，零外部资源）
+// ============================================================
+
+// 地点氛围底色（整窗极暗染色，营造地点情绪但不影响可读性）
+static COLORREF locationAmbient(const std::string& locId) {
+    if (locId == "canteen") return RGB(34, 26, 14);
+    if (locId == "store") return RGB(12, 26, 28);
+    if (locId == "library") return RGB(14, 16, 27);
+    if (locId == "westgate") return RGB(31, 14, 17);
+    if (locId == "club") return RGB(23, 14, 33);
+    return RGB(29, 24, 18); // dorm
+}
+
+static void drawLocationBackdrop(Canvas& cv, const std::string& locId, const RECT& a) {
+    const HDC dc = cv.dc;
+    const int W = a.right - a.left, H = a.bottom - a.top;
+    auto rx = [&](double f) { return a.left + static_cast<int>(W * f); };
+    auto ry = [&](double f) { return a.top + static_cast<int>(H * f); };
+    auto boxF = [&](double l, double t, double r, double b, COLORREF fill, COLORREF frame) {
+        RECT rc{rx(l), ry(t), rx(r), ry(b)};
+        HBRUSH br = CreateSolidBrush(fill);
+        HBRUSH fr = CreateSolidBrush(frame);
+        FillRect(dc, &rc, br);
+        FrameRect(dc, &rc, fr);
+        DeleteObject(br);
+        DeleteObject(fr);
+    };
+    auto ellF = [&](double cx, double cy, double rr, COLORREF fill, COLORREF frame) {
+        HBRUSH br = CreateSolidBrush(fill);
+        HPEN pen = CreatePen(PS_SOLID, 1, frame);
+        auto ob = SelectObject(dc, br);
+        auto op = SelectObject(dc, pen);
+        Ellipse(dc, rx(cx - rr), ry(cy - rr * 0.6), rx(cx + rr), ry(cy + rr * 0.6));
+        SelectObject(dc, ob);
+        SelectObject(dc, op);
+        DeleteObject(br);
+        DeleteObject(pen);
+    };
+    auto lineF = [&](double x0, double y0, double x1, double y1, COLORREF c, int w = 1) {
+        HPEN pen = CreatePen(PS_SOLID, w, c);
+        auto op = SelectObject(dc, pen);
+        MoveToEx(dc, rx(x0), ry(y0), nullptr);
+        LineTo(dc, rx(x1), ry(y1));
+        SelectObject(dc, op);
+        DeleteObject(pen);
+    };
+    auto polyF = [&](const double xs[3], const double ys[3], COLORREF c) {
+        POINT pts[3] = {{rx(xs[0]), ry(ys[0])}, {rx(xs[1]), ry(ys[1])}, {rx(xs[2]), ry(ys[2])}};
+        HBRUSH br = CreateSolidBrush(c);
+        HPEN pen = CreatePen(PS_SOLID, 1, c);
+        auto ob = SelectObject(dc, br);
+        auto op = SelectObject(dc, pen);
+        Polygon(dc, pts, 3);
+        SelectObject(dc, ob);
+        SelectObject(dc, op);
+        DeleteObject(br);
+        DeleteObject(pen);
+    };
+    const COLORREF panel = RGB(18, 20, 30);
+
+    if (locId == "canteen") {
+        // 食堂：餐台 + 三列蒸汽 + 彩色餐盘
+        cv.fill(a, RGB(52, 36, 16));
+        boxF(0.06, 0.58, 0.94, 0.74, RGB(140, 96, 48), RGB(190, 136, 78));
+        boxF(0.06, 0.74, 0.94, 0.94, RGB(92, 62, 30), RGB(130, 90, 46));
+        const COLORREF trays[] = {RGB(190, 70, 60), RGB(70, 130, 84), RGB(80, 104, 170)};
+        for (int i = 0; i < 3; ++i) {
+            boxF(0.14 + i * 0.28, 0.50, 0.24 + i * 0.28, 0.58, trays[i], RGB(220, 200, 170));
+            for (int s = 0; s < 4; ++s)
+                ellF(0.19 + i * 0.28, 0.44 - s * 0.10, 0.018,
+                     RGB(120 + s * 18, 110 + s * 18, 96 + s * 18), panel);
+        }
+        lineF(0.04, 0.10, 0.96, 0.10, RGB(120, 84, 40), 2);
+    } else if (locId == "store") {
+        // 超市：三层货架 + 彩色商品盒 + 底部冰柜
+        cv.fill(a, RGB(14, 34, 40));
+        const COLORREF goods[] = {RGB(190, 80, 70), RGB(80, 150, 90), RGB(80, 110, 190),
+                                  RGB(200, 160, 70), RGB(160, 90, 170), RGB(90, 170, 170)};
+        for (int row = 0; row < 3; ++row) {
+            const double sy = 0.24 + row * 0.22;
+            boxF(0.06, sy + 0.12, 0.94, sy + 0.16, RGB(66, 104, 116), RGB(110, 150, 160));
+            for (int i = 0; i < 8; ++i)
+                boxF(0.09 + i * 0.105, sy, 0.175 + i * 0.105, sy + 0.12,
+                     goods[(row * 3 + i) % 6], RGB(230, 230, 230));
+        }
+        boxF(0.06, 0.86, 0.94, 0.98, RGB(30, 62, 74), RGB(120, 190, 200));
+    } else if (locId == "library") {
+        // 图书馆：三列书架（彩色书脊）+ 吊灯
+        cv.fill(a, RGB(20, 22, 40));
+        const COLORREF spines[] = {RGB(150, 70, 60), RGB(70, 110, 150), RGB(80, 140, 80),
+                                   RGB(170, 130, 60), RGB(110, 70, 140), RGB(60, 120, 120)};
+        for (int col = 0; col < 3; ++col) {
+            const double cx0 = 0.34 + col * 0.21;
+            boxF(cx0, 0.06, cx0 + 0.18, 0.96, RGB(34, 30, 48), RGB(90, 80, 110));
+            for (int row = 0; row < 2; ++row)
+                for (int i = 0; i < 5; ++i)
+                    boxF(cx0 + 0.012 + i * 0.033, 0.10 + row * 0.44,
+                         cx0 + 0.038 + i * 0.033, 0.50 + row * 0.44,
+                         spines[(col * 2 + row + i) % 6], RGB(20, 18, 30));
+        }
+        lineF(0.19, 0.02, 0.19, 0.30, RGB(150, 150, 170), 2);
+        polyF(new double[3]{0.13, 0.25, 0.25}, new double[3]{0.30, 0.30, 0.30},
+              RGB(230, 200, 120)); // 灯罩
+        ellF(0.19, 0.38, 0.075, RGB(90, 80, 46), RGB(120, 108, 64));
+    } else if (locId == "westgate") {
+        // 西门夜市：灯笼串 + 集市帐篷檐 + 霓虹招牌
+        cv.fill(a, RGB(46, 16, 22));
+        lineF(0.03, 0.14, 0.97, 0.14, RGB(120, 90, 60), 2);
+        for (int i = 0; i < 6; ++i) {
+            const double lx = 0.12 + i * 0.152;
+            ellF(lx, 0.30, 0.042, RGB(224, 64, 52), RGB(255, 130, 96));
+            lineF(lx, 0.14, lx, 0.24, RGB(120, 90, 60));
+            lineF(lx, 0.40, lx, 0.52, RGB(200, 120, 70), 2);
+        }
+        for (int i = 0; i < 10; ++i)
+            polyF(new double[3]{0.06 + i * 0.09, 0.06 + (i + 1) * 0.09, 0.06 + (i + 1) * 0.09},
+                  new double[3]{0.94, 0.94, 0.80},
+                  i % 2 ? RGB(210, 70, 62) : RGB(238, 196, 150));
+        boxF(0.70, 0.56, 0.95, 0.84, RGB(20, 34, 44), RGB(96, 220, 255));
+    } else if (locId == "club") {
+        // 活动中心：舞台 + 双追光 + 彩灯点阵
+        cv.fill(a, RGB(30, 18, 48));
+        const double tri1x[3] = {0.10, 0.42, 0.30}, tri1y[3] = {0.02, 0.02, 0.74};
+        const double tri2x[3] = {0.90, 0.58, 0.70}, tri2y[3] = {0.02, 0.02, 0.74};
+        polyF(tri1x, tri1y, RGB(66, 52, 104));
+        polyF(tri2x, tri2y, RGB(66, 52, 104));
+        boxF(0.10, 0.74, 0.90, 0.94, RGB(48, 34, 76), RGB(110, 80, 170));
+        const COLORREF dots[] = {RGB(230, 90, 200), RGB(96, 210, 230), RGB(240, 200, 90)};
+        for (int r = 0; r < 2; ++r)
+            for (int i = 0; i < 8; ++i)
+                ellF(0.14 + i * 0.10, 0.16 + r * 0.16, 0.016,
+                     dots[(r + i) % 3], panel);
+        ellF(0.34, 0.66, 0.022, RGB(240, 220, 120), RGB(240, 220, 120));
+        lineF(0.355, 0.50, 0.355, 0.62, RGB(240, 220, 120), 2);
+        ellF(0.66, 0.60, 0.022, RGB(150, 220, 240), RGB(150, 220, 240));
+        lineF(0.675, 0.44, 0.675, 0.56, RGB(150, 220, 240), 2);
+    } else {
+        // 宿舍（默认）：暖光窗户 + 月亮星点 + 双层床 + 地毯
+        cv.fill(a, RGB(44, 34, 24));
+        boxF(0.62, 0.10, 0.90, 0.88, RGB(56, 62, 86), RGB(96, 102, 126));
+        ellF(0.80, 0.32, 0.05, RGB(242, 236, 200), RGB(242, 236, 200));
+        const double stars[][2] = {{0.68, 0.24}, {0.85, 0.20}, {0.86, 0.56}, {0.67, 0.62}};
+        for (const auto& s : stars) ellF(s[0], s[1], 0.008, RGB(224, 224, 244), RGB(224, 224, 244));
+        boxF(0.05, 0.28, 0.36, 0.92, RGB(30, 24, 18), RGB(104, 76, 48));
+        boxF(0.07, 0.50, 0.34, 0.62, RGB(122, 90, 58), RGB(104, 76, 48));
+        boxF(0.09, 0.44, 0.19, 0.52, RGB(214, 204, 184), RGB(160, 150, 130));
+        boxF(0.07, 0.78, 0.34, 0.88, RGB(122, 90, 58), RGB(104, 76, 48));
+        boxF(0.09, 0.72, 0.19, 0.78, RGB(214, 204, 184), RGB(160, 150, 130));
+        ellF(0.48, 0.90, 0.10, RGB(94, 62, 40), RGB(120, 84, 54));
+    }
+    // 细边框收尾
+    HBRUSH fr = CreateSolidBrush(RGB(70, 78, 100));
+    FrameRect(dc, &a, fr);
+    DeleteObject(fr);
 }
 
 static void drawCampus(Canvas& cv) {
     GuiApp& app = *g_app;
     GameContext* c = app.ctx.get();
     drawTopBar(cv);
+    // 地点氛围底色 + 场景视窗（不同地点不同背景，R12）
+    RECT full{0, 0, ui::kW, ui::kH};
+    cv.fill(full, locationAmbient(c->locationId));
     const LocationDef* loc = c->config.location(c->locationId);
     int y = 84;
     std::string head = "当前地点：" + (loc ? loc->name : c->locationId) +
@@ -1006,7 +1330,10 @@ static void drawCampus(Canvas& cv) {
         ++n;
     }
     y += 46;
-    RECT fbArea{28, y, ui::kW - 28, y + 110};
+    // R12：地点场景视窗 —— 不同地点不同画面
+    drawLocationBackdrop(cv, c->locationId, RECT{28, y, ui::kW - 28, y + 120});
+    y += 132;
+    RECT fbArea{28, y, ui::kW - 28, y + 100};
     cv.fill(fbArea, RGB(22, 26, 36));
     // R3：反馈区显示最近 4 条消息日志（新消息在下）
     {
@@ -1026,7 +1353,7 @@ static void drawCampus(Canvas& cv) {
             cv.text(40, y + 8, L"（还没有行动记录 —— 移动、买卖、学习都会记录在这里）",
                     kPal[ui::C_DIM], cv.fM);
     }
-    y += 122;
+    y += 112;
     // 按钮网格（2 行 × 6 + 1 行）
     const int bw = 148, bh = 46, gap = 12;
     int gx = 28, gy = y;
@@ -1073,10 +1400,12 @@ static void drawCampus(Canvas& cv) {
 static void drawTravel(Canvas& cv) {
     GameContext* c = g_app->ctx.get();
     drawTopBar(cv);
-    cv.textN(28, 84, "去哪儿？（移动耗 " + std::to_string(c->config.balance().moveStamina) +
+    cv.fill(RECT{0, 64, ui::kW, ui::kH}, locationAmbient(c->locationId)); // 地点氛围底色
+    drawLocationBackdrop(cv, c->locationId, RECT{28, 76, ui::kW - 28, 124}); // 背景条
+    cv.textN(28, 132, "去哪儿？（移动耗 " + std::to_string(c->config.balance().moveStamina) +
              " 点体力 · " + std::to_string(c->config.balance().moveHours) + " 小时；雨天额外耗体力）",
              kPal[ui::C_TITLE], cv.fL);
-    int y = 136;
+    int y = 180;
     int i = 0;
     for (const auto& l : c->config.locations()) {
         bool here = l.id == c->locationId;
@@ -1093,6 +1422,8 @@ static void drawMarket(Canvas& cv) {
     GuiApp& app = *g_app;
     GameContext* c = app.ctx.get();
     drawTopBar(cv);
+    cv.fill(RECT{0, 64, ui::kW, ui::kH}, locationAmbient(c->locationId)); // 地点氛围底色
+    drawLocationBackdrop(cv, c->locationId, RECT{28, 74, ui::kW - 28, 120}); // 背景条
     const LocationDef* loc = c->config.location(c->locationId);
     std::string head = "市场 · " + (loc ? loc->name : c->locationId);
     cv.textN(28, 84, head, kPal[ui::C_TITLE], cv.fL);
@@ -1663,7 +1994,10 @@ static void drawApp(Canvas& cv) {
 static void doBack() {
     GuiApp& app = *g_app;
     audio::play("open");
-    if (app.sc == SC_STOCK) audio::switchTrack("campus"); // R5：退出炒股屏恢复校园主题
+    if (app.sc == SC_STOCK) { // 退出炒股屏 → 回到当前地点主题
+        if (app.ctx) audio::switchTrack(audio::trackForLocation(app.ctx->locationId));
+        else audio::switchTrack("campus");
+    }
     if (!app.ctx) { // 无对局（标题延伸屏）→ 回标题
         app.sc = SC_TITLE;
         return;
@@ -2067,11 +2401,16 @@ static int runSelfTest() {
         sfCheck(app.ctx->checkAchievements().empty(), "不重复解锁");
         app.saveGame(3, err); // 重存槽 3：带已解锁成就，供 GUI 成就页视觉验证
 
-        // 12b. 消息日志（R3）
+        // 12b. 消息日志（R3）+ BGM 跟随地点（不同地点不同主题）
         const size_t logBefore = app.msgLog_.size();
         app.performAction(std::make_unique<StudyCommand>());
         sfCheck(app.msgLog_.size() > logBefore, "行动写入消息日志");
         sfCheck(app.msgLog_.size() <= 30, "消息日志上限 30 条");
+        sfCheck(audio::g_currentTrack == "campus", "宿舍 → 校园默认主题");
+        app.performAction(std::make_unique<MoveCommand>("library"));
+        sfCheck(audio::g_currentTrack == "library", "移动到图书馆 → BGM 换图书馆主题");
+        app.performAction(std::make_unique<MoveCommand>("dorm"));
+        sfCheck(audio::g_currentTrack == "campus", "回宿舍 → BGM 换回校园主题");
 
         // 12c. GUI 配置持久化（R6）
         audio::g_muted = true;
@@ -2085,10 +2424,15 @@ static int runSelfTest() {
         audio::setVolume(2);
         app.saveGuiConfig(); // 恢复默认，避免污染后续运行
 
-        // 12d. 音轨切换守卫（R5：未初始化音频时安全跳过）
-        const std::string trackBefore = audio::g_currentTrack;
+        // 12d. 音轨系统（地点→音轨映射 + 切换只记录名，无音频时安全）
+        sfCheck(std::string(audio::trackForLocation("library")) == "library",
+                "图书馆 → library 主题");
+        sfCheck(std::string(audio::trackForLocation("dorm")) == "campus" &&
+                    std::string(audio::trackForLocation("nowhere")) == "campus",
+                "宿舍/未知地点 → 校园默认主题");
         audio::switchTrack("stock");
-        sfCheck(audio::g_currentTrack == trackBefore, "音频未初始化时 switchTrack 安全跳过");
+        sfCheck(audio::g_currentTrack == "stock", "音轨名切换成功（无音频初始化也安全）");
+        audio::switchTrack("campus");
 
         // 12e. 存档删除（R7）
         sfCheck(app.saveGame(4, err), "保存槽 4 供删除测试");
@@ -2178,7 +2522,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         RECT wr{0, 0, ui::kW, ui::kH};
         AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX), FALSE);
         g_hwnd = CreateWindowW(wc.lpszClassName,
-                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.1",
+                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.2",
                                WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX),
                                CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top,
