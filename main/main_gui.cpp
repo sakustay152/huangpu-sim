@@ -1,5 +1,5 @@
 // ============================================================
-// [main] GUI 完整版入口（组长 A · v1.2.4 本地版（整体 20 轮优化），不上传）
+// [main] GUI 完整版入口（组长 A · v1.2.5 本地版（可拉伸窗口 + 场景修缮），不上传）
 // Win32 + GDI 窗口界面 + WinMM 程序化音频（BGM 循环 + 音效），
 // 复用与控制台完全相同的核心层（GameContext / Session / 命令 /
 // 周结算 / 结局判定 / 存档），只替换"屏幕层"。
@@ -1214,8 +1214,8 @@ static void drawTitle(Canvas& cv) {
     cv.button(bx, 404, 280, 52, "读取存档", B_TITLE_LOAD);
     cv.button(bx, 468, 280, 52, "玩法说明", B_TITLE_HELP);
     cv.button(bx, 532, 280, 52, "退出", B_TITLE_EXIT);
-    cv.text((ui::kW - cv.textW(L"v1.2.4 · GUI 完整版（整体 20 轮优化）· 面向对象程序设计课程项目", cv.fS)) / 2,
-            640, L"v1.2.4 · GUI 完整版（整体 20 轮优化）· 面向对象程序设计课程项目",
+    cv.text((ui::kW - cv.textW(L"v1.2.5 · GUI 完整版（可拉伸 + 场景修缮）· 面向对象程序设计课程项目", cv.fS)) / 2,
+            640, L"v1.2.5 · GUI 完整版（可拉伸 + 场景修缮）· 面向对象程序设计课程项目",
             kPal[ui::C_DIM], cv.fS);
 }
 
@@ -1258,6 +1258,19 @@ static void drawLocationBackdrop(Canvas& cv, const std::string& locId, const REC
         DeleteObject(br);
         DeleteObject(pen);
     };
+    // 正圆（像素半径，不随场景宽高比压扁 —— 月亮等圆形物体专用）
+    auto circlePx = [&](double cx, double cy, double rPx, COLORREF fill, COLORREF frame) {
+        HBRUSH br = CreateSolidBrush(fill);
+        HPEN pen = CreatePen(PS_SOLID, 1, frame);
+        auto ob = SelectObject(dc, br);
+        auto op = SelectObject(dc, pen);
+        Ellipse(dc, rx(cx) - static_cast<int>(rPx), ry(cy) - static_cast<int>(rPx),
+                rx(cx) + static_cast<int>(rPx), ry(cy) + static_cast<int>(rPx));
+        SelectObject(dc, ob);
+        SelectObject(dc, op);
+        DeleteObject(br);
+        DeleteObject(pen);
+    };
     auto lineF = [&](double x0, double y0, double x1, double y1, COLORREF c, int w = 1) {
         HPEN pen = CreatePen(PS_SOLID, w, c);
         auto op = SelectObject(dc, pen);
@@ -1265,6 +1278,11 @@ static void drawLocationBackdrop(Canvas& cv, const std::string& locId, const REC
         LineTo(dc, rx(x1), ry(y1));
         SelectObject(dc, op);
         DeleteObject(pen);
+    };
+    // 十字星光（依赖 lineF）
+    auto starF = [&](double cx, double cy, double rPx, COLORREF c) {
+        lineF(cx - rPx * 1.6, cy, cx + rPx * 1.6, cy, c, 1);
+        lineF(cx, cy - rPx * 1.6, cx, cy + rPx * 1.6, c, 1);
     };
     auto polyF = [&](const double xs[3], const double ys[3], COLORREF c) {
         POINT pts[3] = {{rx(xs[0]), ry(ys[0])}, {rx(xs[1]), ry(ys[1])}, {rx(xs[2]), ry(ys[2])}};
@@ -1361,12 +1379,14 @@ static void drawLocationBackdrop(Canvas& cv, const std::string& locId, const REC
         ellF(0.66, 0.60, 0.022, RGB(150, 220, 240), RGB(150, 220, 240));
         lineF(0.675, 0.44, 0.675, 0.56, RGB(150, 220, 240), 2);
     } else {
-        // 宿舍（默认）：暖光窗户 + 月亮星点 + 双层床 + 地毯
+        // 宿舍（默认）：暖光窗户 + 圆月十字星光 + 双层床 + 地毯
         cv.fill(a, RGB(44, 34, 24));
         boxF(0.62, 0.10, 0.90, 0.88, RGB(56, 62, 86), RGB(96, 102, 126));
-        ellF(0.80, 0.32, 0.05, RGB(242, 236, 200), RGB(242, 236, 200));
-        const double stars[][2] = {{0.68, 0.24}, {0.85, 0.20}, {0.86, 0.56}, {0.67, 0.62}};
-        for (const auto& s : stars) ellF(s[0], s[1], 0.008, RGB(224, 224, 244), RGB(224, 224, 244));
+        // 月亮：正圆（像素半径，不被场景条压扁）+ 月牙阴影
+        circlePx(0.80, 0.34, H * 0.22, RGB(242, 236, 200), RGB(242, 236, 200));
+        circlePx(0.785, 0.32, H * 0.17, RGB(56, 62, 86), RGB(56, 62, 86)); // 月牙缺口
+        const double stars[][2] = {{0.68, 0.22}, {0.86, 0.18}, {0.87, 0.58}, {0.67, 0.64}};
+        for (const auto& s : stars) starF(s[0], s[1], H * 0.05, RGB(238, 238, 252));
         boxF(0.05, 0.28, 0.36, 0.92, RGB(30, 24, 18), RGB(104, 76, 48));
         boxF(0.07, 0.50, 0.34, 0.62, RGB(122, 90, 58), RGB(104, 76, 48));
         boxF(0.09, 0.44, 0.19, 0.52, RGB(214, 204, 184), RGB(160, 150, 130));
@@ -1402,7 +1422,7 @@ static void drawCampus(Canvas& cv) {
         const LocationDef* locT = c->config.location(c->locationId);
         std::string wt = "《黄埔江上又一人》· 第" + std::to_string(c->time->week()) + "周 · " +
                          (locT ? locT->name : c->locationId) +
-                         " — GUI 完整版 v1.2.4";
+                         " — GUI 完整版 v1.2.5";
         static std::wstring lastTitle;
         if (lastTitle != toW(wt)) {
             lastTitle = toW(wt);
@@ -2645,6 +2665,17 @@ static void onKey(WPARAM vk) {
 // ============================================================
 // 窗口过程
 // ============================================================
+// 窗口可拉伸呈现（v1.2.5）：逻辑画面固定 1000×700，按客户区等比缩放 + 黑边居中
+static int g_viewW = ui::kW, g_viewH = ui::kH; // 客户区物理尺寸
+static double g_scale = 1.0;                   // 缩放系数
+static int g_offX = 0, g_offY = 0;             // letterbox 偏移
+
+static POINT logicalFromClient(int px, int py) {
+    if (g_scale <= 0) g_scale = 1.0;
+    return POINT{static_cast<int>((px - g_offX) / g_scale),
+                 static_cast<int>((py - g_offY) / g_scale)};
+}
+
 static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_PAINT: {
@@ -2660,16 +2691,49 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         cv.hoverCode = g_hoverCode;
         cv.hoverArg = g_hoverArg;
         drawApp(cv);
-        BitBlt(hdc, 0, 0, ui::kW, ui::kH, g_memDC, 0, 0, SRCCOPY);
+        // 等比缩放呈现：黑边填充 + StretchBlt 居中
+        RECT rcClient;
+        GetClientRect(hwnd, &rcClient);
+        HBRUSH bgb = CreateSolidBrush(RGB(6, 7, 10));
+        FillRect(hdc, &rcClient, bgb);
+        DeleteObject(bgb);
+        if (g_scale > 0) {
+            SetStretchBltMode(hdc, COLORONCOLOR);
+            StretchBlt(hdc, g_offX, g_offY,
+                       static_cast<int>(ui::kW * g_scale), static_cast<int>(ui::kH * g_scale),
+                       g_memDC, 0, 0, ui::kW, ui::kH, SRCCOPY);
+        }
         EndPaint(hwnd, &ps);
         return 0;
     }
-    case WM_LBUTTONDOWN:
-        onClick(static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)));
+    case WM_SIZE: {
+        g_viewW = LOWORD(lp);
+        g_viewH = HIWORD(lp);
+        g_scale = std::min(g_viewW / static_cast<double>(ui::kW),
+                           g_viewH / static_cast<double>(ui::kH));
+        if (g_scale <= 0) g_scale = 1.0;
+        g_offX = static_cast<int>((g_viewW - ui::kW * g_scale) / 2);
+        g_offY = static_cast<int>((g_viewH - ui::kH * g_scale) / 2);
+        invalidate();
         return 0;
-    case WM_MOUSEMOVE:
-        updateHover(static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)));
+    }
+    case WM_GETMINMAXINFO: { // 最小可拉到约 500×380 客户区，再小就不给拉了
+        auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+        mmi->ptMinTrackSize = POINT{520, 400};
         return 0;
+    }
+    case WM_LBUTTONDOWN: {
+        const POINT p = logicalFromClient(static_cast<short>(LOWORD(lp)),
+                                          static_cast<short>(HIWORD(lp)));
+        onClick(p.x, p.y);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        const POINT p = logicalFromClient(static_cast<short>(LOWORD(lp)),
+                                          static_cast<short>(HIWORD(lp)));
+        updateHover(p.x, p.y);
+        return 0;
+    }
     case WM_CHAR:
         onChar(wp);
         return 0;
@@ -3002,10 +3066,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         RegisterClassExW(&wc);
 
         RECT wr{0, 0, ui::kW, ui::kH};
-        AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX), FALSE);
+        AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE); // v1.2.5：恢复可拉伸边框
         g_hwnd = CreateWindowW(wc.lpszClassName,
-                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.4",
-                               WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX),
+                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.5",
+                               WS_OVERLAPPEDWINDOW,
                                CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top,
                                nullptr, nullptr, hInst, nullptr);
