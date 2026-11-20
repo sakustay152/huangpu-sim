@@ -1,5 +1,5 @@
 // ============================================================
-// [main] GUI 完整版入口（组长 A · v1.2.5 本地版（可拉伸窗口 + 场景修缮），不上传）
+// [main] GUI 完整版入口（组长 A · v1.2.6 本地版（纯净界面），不上传）
 // Win32 + GDI 窗口界面 + WinMM 程序化音频（BGM 循环 + 音效），
 // 复用与控制台完全相同的核心层（GameContext / Session / 命令 /
 // 周结算 / 结局判定 / 存档），只替换"屏幕层"。
@@ -1214,203 +1214,9 @@ static void drawTitle(Canvas& cv) {
     cv.button(bx, 404, 280, 52, "读取存档", B_TITLE_LOAD);
     cv.button(bx, 468, 280, 52, "玩法说明", B_TITLE_HELP);
     cv.button(bx, 532, 280, 52, "退出", B_TITLE_EXIT);
-    cv.text((ui::kW - cv.textW(L"v1.2.5 · GUI 完整版（可拉伸 + 场景修缮）· 面向对象程序设计课程项目", cv.fS)) / 2,
-            640, L"v1.2.5 · GUI 完整版（可拉伸 + 场景修缮）· 面向对象程序设计课程项目",
+    cv.text((ui::kW - cv.textW(L"v1.2.6 · GUI 完整版（纯净界面）· 面向对象程序设计课程项目", cv.fS)) / 2,
+            640, L"v1.2.6 · GUI 完整版（纯净界面）· 面向对象程序设计课程项目",
             kPal[ui::C_DIM], cv.fS);
-}
-
-// ============================================================
-// 地点场景背景（不同地点不同画面；GDI 程序化绘制，零外部资源）
-// ============================================================
-
-// 地点氛围底色（整窗极暗染色，营造地点情绪但不影响可读性）
-static COLORREF locationAmbient(const std::string& locId) {
-    if (locId == "canteen") return RGB(34, 26, 14);
-    if (locId == "store") return RGB(12, 26, 28);
-    if (locId == "library") return RGB(14, 16, 27);
-    if (locId == "westgate") return RGB(31, 14, 17);
-    if (locId == "club") return RGB(23, 14, 33);
-    return RGB(29, 24, 18); // dorm
-}
-
-static void drawLocationBackdrop(Canvas& cv, const std::string& locId, const RECT& a) {
-    const HDC dc = cv.dc;
-    const int W = a.right - a.left, H = a.bottom - a.top;
-    auto rx = [&](double f) { return a.left + static_cast<int>(W * f); };
-    auto ry = [&](double f) { return a.top + static_cast<int>(H * f); };
-    auto boxF = [&](double l, double t, double r, double b, COLORREF fill, COLORREF frame) {
-        RECT rc{rx(l), ry(t), rx(r), ry(b)};
-        HBRUSH br = CreateSolidBrush(fill);
-        HBRUSH fr = CreateSolidBrush(frame);
-        FillRect(dc, &rc, br);
-        FrameRect(dc, &rc, fr);
-        DeleteObject(br);
-        DeleteObject(fr);
-    };
-    auto ellF = [&](double cx, double cy, double rr, COLORREF fill, COLORREF frame) {
-        HBRUSH br = CreateSolidBrush(fill);
-        HPEN pen = CreatePen(PS_SOLID, 1, frame);
-        auto ob = SelectObject(dc, br);
-        auto op = SelectObject(dc, pen);
-        Ellipse(dc, rx(cx - rr), ry(cy - rr * 0.6), rx(cx + rr), ry(cy + rr * 0.6));
-        SelectObject(dc, ob);
-        SelectObject(dc, op);
-        DeleteObject(br);
-        DeleteObject(pen);
-    };
-    // 正圆（像素半径，不随场景宽高比压扁 —— 月亮等圆形物体专用）
-    auto circlePx = [&](double cx, double cy, double rPx, COLORREF fill, COLORREF frame) {
-        HBRUSH br = CreateSolidBrush(fill);
-        HPEN pen = CreatePen(PS_SOLID, 1, frame);
-        auto ob = SelectObject(dc, br);
-        auto op = SelectObject(dc, pen);
-        Ellipse(dc, rx(cx) - static_cast<int>(rPx), ry(cy) - static_cast<int>(rPx),
-                rx(cx) + static_cast<int>(rPx), ry(cy) + static_cast<int>(rPx));
-        SelectObject(dc, ob);
-        SelectObject(dc, op);
-        DeleteObject(br);
-        DeleteObject(pen);
-    };
-    auto lineF = [&](double x0, double y0, double x1, double y1, COLORREF c, int w = 1) {
-        HPEN pen = CreatePen(PS_SOLID, w, c);
-        auto op = SelectObject(dc, pen);
-        MoveToEx(dc, rx(x0), ry(y0), nullptr);
-        LineTo(dc, rx(x1), ry(y1));
-        SelectObject(dc, op);
-        DeleteObject(pen);
-    };
-    // 十字星光（依赖 lineF）
-    auto starF = [&](double cx, double cy, double rPx, COLORREF c) {
-        lineF(cx - rPx * 1.6, cy, cx + rPx * 1.6, cy, c, 1);
-        lineF(cx, cy - rPx * 1.6, cx, cy + rPx * 1.6, c, 1);
-    };
-    auto polyF = [&](const double xs[3], const double ys[3], COLORREF c) {
-        POINT pts[3] = {{rx(xs[0]), ry(ys[0])}, {rx(xs[1]), ry(ys[1])}, {rx(xs[2]), ry(ys[2])}};
-        HBRUSH br = CreateSolidBrush(c);
-        HPEN pen = CreatePen(PS_SOLID, 1, c);
-        auto ob = SelectObject(dc, br);
-        auto op = SelectObject(dc, pen);
-        Polygon(dc, pts, 3);
-        SelectObject(dc, ob);
-        SelectObject(dc, op);
-        DeleteObject(br);
-        DeleteObject(pen);
-    };
-    const COLORREF panel = RGB(18, 20, 30);
-
-    if (locId == "canteen") {
-        // 食堂：餐台 + 三列蒸汽 + 彩色餐盘
-        cv.fill(a, RGB(52, 36, 16));
-        boxF(0.06, 0.58, 0.94, 0.74, RGB(140, 96, 48), RGB(190, 136, 78));
-        boxF(0.06, 0.74, 0.94, 0.94, RGB(92, 62, 30), RGB(130, 90, 46));
-        const COLORREF trays[] = {RGB(190, 70, 60), RGB(70, 130, 84), RGB(80, 104, 170)};
-        for (int i = 0; i < 3; ++i) {
-            boxF(0.14 + i * 0.28, 0.50, 0.24 + i * 0.28, 0.58, trays[i], RGB(220, 200, 170));
-            for (int s = 0; s < 4; ++s)
-                ellF(0.19 + i * 0.28, 0.44 - s * 0.10, 0.018,
-                     RGB(120 + s * 18, 110 + s * 18, 96 + s * 18), panel);
-        }
-        lineF(0.04, 0.10, 0.96, 0.10, RGB(120, 84, 40), 2);
-    } else if (locId == "store") {
-        // 超市：三层货架 + 彩色商品盒 + 底部冰柜
-        cv.fill(a, RGB(14, 34, 40));
-        const COLORREF goods[] = {RGB(190, 80, 70), RGB(80, 150, 90), RGB(80, 110, 190),
-                                  RGB(200, 160, 70), RGB(160, 90, 170), RGB(90, 170, 170)};
-        for (int row = 0; row < 3; ++row) {
-            const double sy = 0.24 + row * 0.22;
-            boxF(0.06, sy + 0.12, 0.94, sy + 0.16, RGB(66, 104, 116), RGB(110, 150, 160));
-            for (int i = 0; i < 8; ++i)
-                boxF(0.09 + i * 0.105, sy, 0.175 + i * 0.105, sy + 0.12,
-                     goods[(row * 3 + i) % 6], RGB(230, 230, 230));
-        }
-        boxF(0.06, 0.86, 0.94, 0.98, RGB(30, 62, 74), RGB(120, 190, 200));
-    } else if (locId == "library") {
-        // 图书馆：三列书架（彩色书脊）+ 吊灯
-        cv.fill(a, RGB(20, 22, 40));
-        const COLORREF spines[] = {RGB(150, 70, 60), RGB(70, 110, 150), RGB(80, 140, 80),
-                                   RGB(170, 130, 60), RGB(110, 70, 140), RGB(60, 120, 120)};
-        for (int col = 0; col < 3; ++col) {
-            const double cx0 = 0.34 + col * 0.21;
-            boxF(cx0, 0.06, cx0 + 0.18, 0.96, RGB(34, 30, 48), RGB(90, 80, 110));
-            for (int row = 0; row < 2; ++row)
-                for (int i = 0; i < 5; ++i)
-                    boxF(cx0 + 0.012 + i * 0.033, 0.10 + row * 0.44,
-                         cx0 + 0.038 + i * 0.033, 0.50 + row * 0.44,
-                         spines[(col * 2 + row + i) % 6], RGB(20, 18, 30));
-        }
-        lineF(0.19, 0.02, 0.19, 0.30, RGB(150, 150, 170), 2);
-        {
-            const double lx[3] = {0.13, 0.25, 0.25};
-            const double ly[3] = {0.30, 0.30, 0.30};
-            polyF(lx, ly, RGB(230, 200, 120)); // 灯罩
-        }
-        ellF(0.19, 0.38, 0.075, RGB(90, 80, 46), RGB(120, 108, 64));
-    } else if (locId == "westgate") {
-        // 西门夜市：灯笼串 + 集市帐篷檐 + 霓虹招牌
-        cv.fill(a, RGB(46, 16, 22));
-        lineF(0.03, 0.14, 0.97, 0.14, RGB(120, 90, 60), 2);
-        for (int i = 0; i < 6; ++i) {
-            const double lx = 0.12 + i * 0.152;
-            ellF(lx, 0.30, 0.042, RGB(224, 64, 52), RGB(255, 130, 96));
-            lineF(lx, 0.14, lx, 0.24, RGB(120, 90, 60));
-            lineF(lx, 0.40, lx, 0.52, RGB(200, 120, 70), 2);
-        }
-        for (int i = 0; i < 10; ++i) {
-            const double zx[3] = {0.06 + i * 0.09, 0.06 + (i + 1) * 0.09, 0.06 + (i + 1) * 0.09};
-            const double zy[3] = {0.94, 0.94, 0.80};
-            polyF(zx, zy, i % 2 ? RGB(210, 70, 62) : RGB(238, 196, 150));
-        }
-        boxF(0.70, 0.56, 0.95, 0.84, RGB(20, 34, 44), RGB(96, 220, 255));
-    } else if (locId == "club") {
-        // 活动中心：舞台 + 双追光 + 彩灯点阵
-        cv.fill(a, RGB(30, 18, 48));
-        const double tri1x[3] = {0.10, 0.42, 0.30}, tri1y[3] = {0.02, 0.02, 0.74};
-        const double tri2x[3] = {0.90, 0.58, 0.70}, tri2y[3] = {0.02, 0.02, 0.74};
-        polyF(tri1x, tri1y, RGB(66, 52, 104));
-        polyF(tri2x, tri2y, RGB(66, 52, 104));
-        boxF(0.10, 0.74, 0.90, 0.94, RGB(48, 34, 76), RGB(110, 80, 170));
-        const COLORREF dots[] = {RGB(230, 90, 200), RGB(96, 210, 230), RGB(240, 200, 90)};
-        for (int r = 0; r < 2; ++r)
-            for (int i = 0; i < 8; ++i)
-                ellF(0.14 + i * 0.10, 0.16 + r * 0.16, 0.016,
-                     dots[(r + i) % 3], panel);
-        ellF(0.34, 0.66, 0.022, RGB(240, 220, 120), RGB(240, 220, 120));
-        lineF(0.355, 0.50, 0.355, 0.62, RGB(240, 220, 120), 2);
-        ellF(0.66, 0.60, 0.022, RGB(150, 220, 240), RGB(150, 220, 240));
-        lineF(0.675, 0.44, 0.675, 0.56, RGB(150, 220, 240), 2);
-    } else {
-        // 宿舍（默认）：暖光窗户 + 圆月十字星光 + 双层床 + 地毯
-        cv.fill(a, RGB(44, 34, 24));
-        boxF(0.62, 0.10, 0.90, 0.88, RGB(56, 62, 86), RGB(96, 102, 126));
-        // 月亮：正圆（像素半径，不被场景条压扁）+ 月牙阴影
-        circlePx(0.80, 0.34, H * 0.22, RGB(242, 236, 200), RGB(242, 236, 200));
-        circlePx(0.785, 0.32, H * 0.17, RGB(56, 62, 86), RGB(56, 62, 86)); // 月牙缺口
-        const double stars[][2] = {{0.68, 0.22}, {0.86, 0.18}, {0.87, 0.58}, {0.67, 0.64}};
-        for (const auto& s : stars) starF(s[0], s[1], H * 0.05, RGB(238, 238, 252));
-        boxF(0.05, 0.28, 0.36, 0.92, RGB(30, 24, 18), RGB(104, 76, 48));
-        boxF(0.07, 0.50, 0.34, 0.62, RGB(122, 90, 58), RGB(104, 76, 48));
-        boxF(0.09, 0.44, 0.19, 0.52, RGB(214, 204, 184), RGB(160, 150, 130));
-        boxF(0.07, 0.78, 0.34, 0.88, RGB(122, 90, 58), RGB(104, 76, 48));
-        boxF(0.09, 0.72, 0.19, 0.78, RGB(214, 204, 184), RGB(160, 150, 130));
-        ellF(0.48, 0.90, 0.10, RGB(94, 62, 40), RGB(120, 84, 54));
-    }
-    // R12：雨天 —— 场景上叠加斜雨丝（确定性分布，无随机）
-    if (g_app && g_app->ctx && g_app->ctx->time->weather() == 1) {
-        HPEN pen = CreatePen(PS_SOLID, 1, RGB(118, 148, 190));
-        auto op = SelectObject(dc, pen);
-        for (int i = 0; i < 34; ++i) {
-            const double fx = ((i * 73 + 11) % 100) / 100.0;
-            const double fy = ((i * 37 + 5) % 100) / 100.0;
-            MoveToEx(dc, rx(fx), ry(fy), nullptr);
-            LineTo(dc, rx(fx + 0.018), ry(fy + 0.18));
-        }
-        SelectObject(dc, op);
-        DeleteObject(pen);
-    }
-    // 细边框收尾
-    HBRUSH fr = CreateSolidBrush(RGB(70, 78, 100));
-    FrameRect(dc, &a, fr);
-    DeleteObject(fr);
 }
 
 static void drawCampus(Canvas& cv) {
@@ -1422,16 +1228,16 @@ static void drawCampus(Canvas& cv) {
         const LocationDef* locT = c->config.location(c->locationId);
         std::string wt = "《黄埔江上又一人》· 第" + std::to_string(c->time->week()) + "周 · " +
                          (locT ? locT->name : c->locationId) +
-                         " — GUI 完整版 v1.2.5";
+                         " — GUI 完整版 v1.2.6";
         static std::wstring lastTitle;
         if (lastTitle != toW(wt)) {
             lastTitle = toW(wt);
             if (g_hwnd) SetWindowTextW(g_hwnd, lastTitle.c_str());
         }
     }
-    // 地点氛围底色 + 场景视窗（不同地点不同背景，R12）
+    // 统一暗色背景（v1.2.6：移除地点场景绘制，保持界面干净）
     RECT full{0, 0, ui::kW, ui::kH};
-    cv.fill(full, locationAmbient(c->locationId));
+    cv.fill(full, kPal[ui::C_BG]);
     const LocationDef* loc = c->config.location(c->locationId);
     int y = 84;
     std::string head = "当前地点：" + (loc ? loc->name : c->locationId) +
@@ -1447,10 +1253,7 @@ static void drawCampus(Canvas& cv) {
         ++n;
     }
     y += 46;
-    // R12：地点场景视窗 —— 不同地点不同画面
-    drawLocationBackdrop(cv, c->locationId, RECT{28, y, ui::kW - 28, y + 120});
-    y += 132;
-    RECT fbArea{28, y, ui::kW - 28, y + 100};
+    RECT fbArea{28, y, ui::kW - 28, y + 110};
     cv.fill(fbArea, RGB(22, 26, 36));
     // R3：反馈区显示最近 4 条消息日志（新消息在下）
     {
@@ -1517,12 +1320,10 @@ static void drawCampus(Canvas& cv) {
 static void drawTravel(Canvas& cv) {
     GameContext* c = g_app->ctx.get();
     drawTopBar(cv);
-    cv.fill(RECT{0, 64, ui::kW, ui::kH}, locationAmbient(c->locationId)); // 地点氛围底色
-    drawLocationBackdrop(cv, c->locationId, RECT{28, 76, ui::kW - 28, 124}); // 背景条
-    cv.textN(28, 132, "去哪儿？（移动耗 " + std::to_string(c->config.balance().moveStamina) +
+    cv.textN(28, 84, "去哪儿？（移动耗 " + std::to_string(c->config.balance().moveStamina) +
              " 点体力 · " + std::to_string(c->config.balance().moveHours) + " 小时；雨天额外耗体力）",
              kPal[ui::C_TITLE], cv.fL);
-    int y = 180;
+    int y = 136;
     int i = 0;
     for (const auto& l : c->config.locations()) {
         bool here = l.id == c->locationId;
@@ -1539,8 +1340,6 @@ static void drawMarket(Canvas& cv) {
     GuiApp& app = *g_app;
     GameContext* c = app.ctx.get();
     drawTopBar(cv);
-    cv.fill(RECT{0, 64, ui::kW, ui::kH}, locationAmbient(c->locationId)); // 地点氛围底色
-    drawLocationBackdrop(cv, c->locationId, RECT{28, 74, ui::kW - 28, 120}); // 背景条
     const LocationDef* loc = c->config.location(c->locationId);
     std::string head = "市场 · " + (loc ? loc->name : c->locationId);
     cv.textN(28, 84, head, kPal[ui::C_TITLE], cv.fL);
@@ -3068,7 +2867,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         RECT wr{0, 0, ui::kW, ui::kH};
         AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE); // v1.2.5：恢复可拉伸边框
         g_hwnd = CreateWindowW(wc.lpszClassName,
-                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.5",
+                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.6",
                                WS_OVERLAPPEDWINDOW,
                                CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top,
