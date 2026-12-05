@@ -19,6 +19,7 @@ list(FILTER LIB_SOURCES EXCLUDE_REGEX ".*/main/.*")
 # 公共库（游戏规则层：core/economy/player/events/story/time/ui/save/simulate）
 add_library(huangpu_core STATIC ${LIB_SOURCES})
 if (MSVC)
+    add_compile_options(/utf-8)
     target_compile_options(huangpu_core PRIVATE /utf-8 /W3 /permissive-)
 else()
     target_compile_options(huangpu_core PRIVATE -Wall -Wextra)
@@ -40,3 +41,11 @@ target_link_libraries(huangpu_tests PRIVATE huangpu_core)
 add_custom_command(TARGET huangpu_sim POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:huangpu_sim>/data)
+
+if (WIN32)
+    add_executable(huangpu_gui WIN32 main/main_gui.cpp)
+    target_link_libraries(huangpu_gui PRIVATE huangpu_core user32 gdi32 gdiplus winmm)
+    add_custom_command(TARGET huangpu_gui POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:huangpu_gui>/data)
+endif()

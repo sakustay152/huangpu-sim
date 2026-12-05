@@ -1,6 +1,7 @@
 #include "story/NpcSystem.h"
 
 #include <algorithm>
+#include <functional>
 
 #include "core/ConfigManager.h"
 #include "util/JsonUtil.h"
@@ -21,8 +22,22 @@ void NpcSystem::addAffinity(const std::string& npcId, int delta) {
     if (v > 100) v = 100;
 }
 
-void NpcSystem::markSocial(const std::string& npcId, int week) {
+void NpcSystem::markSocial(const std::string& npcId, int week, int day) {
     lastSocialWeek_[npcId] = week;
+    if (day >= 0) lastSocialDay_[npcId] = day;
+}
+
+// R5：今天是否已与该 NPC 社交过（第二次收益减半）
+bool NpcSystem::socializedToday(const std::string& npcId, int week, int day) const {
+    auto itW = lastSocialWeek_.find(npcId);
+    if (itW == lastSocialWeek_.end() || itW->second != week) return false;
+    auto itD = lastSocialDay_.find(npcId);
+    return itD != lastSocialDay_.end() && itD->second == day;
+}
+
+// R6：NPC 生日教学周 —— id 确定性散列到 1..16 教学周（每次运行一致）
+int NpcSystem::birthWeek(const std::string& npcId) {
+    return static_cast<int>(std::hash<std::string>{}(npcId) % 16) + 1;
 }
 
 void NpcSystem::applyWeeklyDecay(int decay, int settledWeek) {
@@ -47,7 +62,9 @@ Json NpcSystem::toJson() const {
     for (const auto& [id, v] : affinity_) obj[id] = v;
     Json social = Json::object();
     for (const auto& [id, w] : lastSocialWeek_) social[id] = w;
-    return Json{{"affinity", obj}, {"lastSocialWeek", social}};
+    Json days = Json::object();
+    for (const auto& [id, d] : lastSocialDay_) days[id] = d;
+    return Json{{"affinity", obj}, {"lastSocialWeek", social}, {"lastSocialDay", days}};
 }
 
 void NpcSystem::fromJson(const Json& j) {
@@ -59,4 +76,8 @@ void NpcSystem::fromJson(const Json& j) {
     if (j.contains("lastSocialWeek") && j["lastSocialWeek"].is_object())
         for (auto it = j["lastSocialWeek"].begin(); it != j["lastSocialWeek"].end(); ++it)
             if (affinity_.count(it.key())) lastSocialWeek_[it.key()] = it.value().get<int>();
+    lastSocialDay_.clear();
+    if (j.contains("lastSocialDay") && j["lastSocialDay"].is_object())
+        for (auto it = j["lastSocialDay"].begin(); it != j["lastSocialDay"].end(); ++it)
+            if (affinity_.count(it.key())) lastSocialDay_[it.key()] = it.value().get<int>();
 }

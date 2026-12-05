@@ -87,6 +87,9 @@ void Game::newGame() {
 bool Game::loadGame(int slot, std::string& err) {
     Json data = saves_.load(slot, &err);
     if (data.is_null()) return false;
+    // R17：坏档回滚 —— 读档前快照当前对局，解析中途抛异常则完整还原
+    const bool hadCtx = ctx_ != nullptr;
+    Json snapshot = hadCtx ? ctx_->toJson() : Json();
     try {
         if (!ctx_) ctx_ = std::make_unique<GameContext>(config_, rng_, bus_);
         ctx_->loadFromJson(data);
@@ -98,6 +101,11 @@ bool Game::loadGame(int slot, std::string& err) {
         return true;
     } catch (const std::exception& e) {
         err = std::string("读档失败: ") + e.what();
+        if (hadCtx) {
+            try { ctx_->loadFromJson(snapshot); } catch (...) {}
+        } else {
+            ctx_.reset();
+        }
         return false;
     }
 }
@@ -112,6 +120,7 @@ bool Game::saveGame(int slot, std::string& err) {
     data["rng"] = rng_.toJson();
     data["meta"]["week"] = ctx_->time->week();
     data["meta"]["money"] = ctx_->player->wallet().get();
+    data["meta"]["skill"] = ctx_->player->stockSkill(); // R15：摘要显示股力
     return saves_.save(slot, data, &err);
 }
 

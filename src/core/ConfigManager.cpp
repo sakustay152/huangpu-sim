@@ -36,6 +36,24 @@ ConfigManager::ConfigManager(const std::string& dataDir) : dataDir_(dataDir) {
         if (kv.first != "default" && !location(kv.first))
             fail("balance.json jobStamina 引用了不存在的地点 " + kv.first);
     if (balance_.weeks <= 0) fail("周数必须为正");
+    // R18：股市/市场数值合法性（fail fast，配置错误启动即暴露）
+    if (balance_.stockPriceLimit <= 0 || balance_.stockPriceLimit > 0.25)
+        fail("balance.json stockPriceLimit 必须在 (0, 0.25] 内");
+    if (balance_.stockDivMin > balance_.stockDivMax)
+        fail("balance.json stockDivMin 不能大于 stockDivMax");
+    if (balance_.stockCommissionRate < 0 || balance_.stockStampTax < 0 ||
+        balance_.stockMinFee < 0)
+        fail("balance.json 费率/最低手续费不能为负");
+    if (balance_.stockLoanRateX2 < 0 || balance_.stockLoanRateX5 < 0 ||
+        balance_.stockLoanWeeklyRate < 0)
+        fail("balance.json 融资利率不能为负");
+    if (balance_.stockBreakerThreshold <= 0 || balance_.stockBreakerThreshold > 0.5)
+        fail("balance.json stockBreakerThreshold 必须在 (0, 0.5] 内");
+    if (balance_.stockBreakerBars < 0) fail("balance.json stockBreakerBars 不能为负");
+    if (balance_.marketInflationPerWeek < 0) fail("balance.json 通胀率不能为负");
+    if (balance_.bulkDiscountRate <= 0 || balance_.bulkDiscountRate > 1)
+        fail("balance.json bulkDiscountRate 必须在 (0, 1] 内");
+    if (balance_.bulkDiscountMinQty < 1) fail("balance.json bulkDiscountMinQty 必须 ≥1");
     for (const auto& [npcId, pool] : socialPools_) {
         if (!npc(npcId)) fail("social.json 引用了不存在的 NPC " + npcId);
         if (pool.positive.empty() || pool.neutral.empty() || pool.negative.empty())
@@ -110,6 +128,31 @@ void ConfigManager::loadBalance() {
     balance_.caffeineStamina     = ju::getOr(j, "caffeineStamina", 15);
     balance_.stockBarsKeep       = ju::getOr(j, "stockBarsKeep", 60);
     balance_.stockIntraSteps     = ju::getOr(j, "stockIntraSteps", 6);
+    // 股市仿真细节（v1.2.3 优化）
+    balance_.stockPriceLimit     = ju::getOr(j, "stockPriceLimit", 0.10);
+    balance_.stockRegimeVol.clear();
+    if (j.contains("stockRegimeVol") && j["stockRegimeVol"].is_array())
+        for (const auto& v : j["stockRegimeVol"])
+            balance_.stockRegimeVol.push_back(v.get<double>());
+    if (balance_.stockRegimeVol.size() != 3)
+        balance_.stockRegimeVol = {0.6, 1.0, 1.6}; // 坏数据兜底
+    balance_.stockSkillInsider   = ju::getOr(j, "stockSkillInsider", 80);
+    balance_.stockBreakerThreshold = ju::getOr(j, "stockBreakerThreshold", 0.08);
+    balance_.stockBreakerBars    = ju::getOr(j, "stockBreakerBars", 2);
+    balance_.stockBreakerVolFactor = ju::getOr(j, "stockBreakerVolFactor", 0.5);
+    balance_.stockGapChance      = ju::getOr(j, "stockGapChance", 0.35);
+    balance_.stockGapMax         = ju::getOr(j, "stockGapMax", 0.03);
+    balance_.stockDivChance      = ju::getOr(j, "stockDivChance", 0.40);
+    balance_.stockDivMin         = ju::getOr(j, "stockDivMin", 0.005);
+    balance_.stockDivMax         = ju::getOr(j, "stockDivMax", 0.02);
+    balance_.stockCommissionRate = ju::getOr(j, "stockCommissionRate", 0.0008);
+    balance_.stockMinFee         = ju::getOr(j, "stockMinFee", 5);
+    balance_.stockStampTax       = ju::getOr(j, "stockStampTax", 0.001);
+    balance_.stockLoanRateX2     = ju::getOr(j, "stockLoanRateX2", 0.03);
+    balance_.stockLoanRateX5     = ju::getOr(j, "stockLoanRateX5", 0.08);
+    balance_.marketInflationPerWeek = ju::getOr(j, "marketInflationPerWeek", 0.005);
+    balance_.bulkDiscountRate    = ju::getOr(j, "bulkDiscountRate", 0.95);
+    balance_.bulkDiscountMinQty  = ju::getOr(j, "bulkDiscountMinQty", 5);
 
     // 体力
     balance_.staminaMax           = ju::getOr(j, "staminaMax", 100);
@@ -268,6 +311,7 @@ void ConfigManager::loadAchievements() {
         const Json& p = it.value();
         a.name  = ju::getOr<std::string>(p, "name", a.id);
         a.desc  = ju::getOr<std::string>(p, "desc", "");
+        a.hint  = ju::getOr<std::string>(p, "hint", a.desc); // 缺省回退为 desc
         if (p.contains("conditions") && p["conditions"].is_array())
             for (const auto& c : p["conditions"]) a.conditions.push_back(c);
         if (a.conditions.empty()) fail("成就 " + a.id + " 没有任何条件");

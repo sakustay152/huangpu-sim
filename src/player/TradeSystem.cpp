@@ -72,10 +72,14 @@ TradeResult TradeSystem::buy(GameContext& ctx, const std::string& goodsId, int q
                           why + std::to_string(maxQty) + "）", maxQty, unit);
     }
 
-    // 6) 成交（跑一趟市场：1 小时）
-    const int total = unit * qty;
+    // 6) 成交（跑一趟市场：1 小时；R1：大宗交易折扣 —— 单次 ≥ 阈值件议价 95 折）
+    int unitFinal = unit;
+    if (qty >= cfg_.balance().bulkDiscountMinQty)
+        unitFinal = std::max(1, static_cast<int>(unit * cfg_.balance().bulkDiscountRate));
+    const int total = unitFinal * qty;
     ctx.player->wallet().spend(total);
-    ctx.player->inventory().add(goodsId, qty, static_cast<double>(unit), g->slots);
+    ctx.player->addIncomeMarketBuy(total); // R10：市场买入支出
+    ctx.player->inventory().add(goodsId, qty, static_cast<double>(unitFinal), g->slots);
     ctx.market->consumeQuota(ctx.locationId, goodsId, qty);
     passMarketHour(ctx);
     ctx.bus.publish(TradeCompletedEvent{goodsId, qty, total, true});
@@ -83,9 +87,10 @@ TradeResult TradeSystem::buy(GameContext& ctx, const std::string& goodsId, int q
     TradeResult r;
     r.ok = true;
     r.msg = "买入「" + g->name + "」x" + std::to_string(qty) +
-            "，支出 ¥" + std::to_string(total);
+            "，支出 ¥" + std::to_string(total) +
+            (unitFinal < unit ? "（大宗折扣 95 折）" : "");
     r.amount = total;
-    r.unitPrice = unit;
+    r.unitPrice = unitFinal;
     r.maxQty = qty;          // 成功时也填，UI 可以统一显示
     return r;
 }
@@ -112,6 +117,7 @@ TradeResult TradeSystem::sell(GameContext& ctx, const std::string& goodsId, int 
     const int total = unit * qty;
     const double costBasis = item->avgCost * qty;   // 必须在 remove 之前取
     ctx.player->wallet().add(total);
+    ctx.player->addIncomeMarketSell(total); // R10：市场卖出回款
     ctx.player->inventory().remove(goodsId, qty);
     passMarketHour(ctx); // 成交一趟市场：1 小时
     ctx.bus.publish(TradeCompletedEvent{goodsId, qty, total, false});

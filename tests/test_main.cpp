@@ -142,7 +142,9 @@ int main(int argc, char** argv) {
         auto rb = ctx.trade->buy(ctx, "coffee_ticket", 5);
         check(rb.ok, "教育超市买入咖啡券 x5");
         int cost = before - ctx.player->wallet().get();
-        check(cost == 5 * ctx.market->buyPrice("store", "coffee_ticket"), "支出 = 单价x数量（钱守恒）");
+        // R1：单次买入 5 件触发大宗折扣 → 支出 = 数量 × 实际成交单价（unitPrice 含折扣）
+        check(cost == 5 * rb.unitPrice && rb.unitPrice < ctx.market->buyPrice("store", "coffee_ticket"),
+              "支出 = 数量x成交单价（钱守恒 + 大宗折扣生效）");
         check(!ctx.trade->buy(ctx, "show_ticket", 1).ok, "非本地点购买被拒绝");
         auto rs = ctx.trade->sell(ctx, "coffee_ticket", 5);
         check(rs.ok && ctx.player->wallet().get() < before, "卖出回款但低于成本（价差存在）");

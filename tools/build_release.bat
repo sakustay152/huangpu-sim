@@ -46,6 +46,11 @@ cl %CFLAGS% tests\test_main.cpp build-rel\huangpu_core.lib /Fe:build-rel\huangpu
 if errorlevel 1 goto :fail
 del /q test_main.obj 2>nul
 
+echo [4/3] Building GUI edition (static /MT) ...
+cl %CFLAGS% main\main_gui.cpp build-rel\huangpu_core.lib /Fe:build-rel\huangpu_gui.exe
+if errorlevel 1 goto :fail
+del /q main_gui.obj 2>nul
+
 echo RELEASE-BUILD-OK
 exit /b 0
 

@@ -61,6 +61,8 @@ double Market::midPrice(const std::string& locId, const std::string& goodsId) co
     if (!g || !l) return 1.0;
     PriceContext c{*g, *l, week_, trendOf(locId, goodsId), noiseOf(goodsId), shockOf(goodsId)};
     double mid = chain_->price(c);
+    // R2：通货膨胀 —— 学期越往后基础物价越高（每周 +5‰，期末约 +8.5%）
+    mid *= 1.0 + (week_ - 1) * cfg_.balance().marketInflationPerWeek;
     if (goodsId == "umbrella" && rainFactor_ > 1.0) mid *= rainFactor_; // 雨天雨伞走俏
     if (isSpecial(locId, goodsId)) mid *= 0.75; // 每日特惠：当日 75 折
     return mid;
@@ -169,6 +171,16 @@ void Market::rollRumor() {
     rumorTexts_.push_back(std::string("【室友情报】听说下周「") + g->name + "」的价格可能要" +
                           (up ? "涨" : "跌") + "，准确率约 " +
                           std::to_string(static_cast<int>(cfg_.balance().rumorAccuracy * 100)) + "%");
+}
+
+// R3：好友密报 —— 室友好感 ≥60 时追加第二条情报（与第一条方向独立）
+void Market::rollExtraRumor() {
+    const auto& goods = cfg_.goods();
+    const GoodsDef* g = &goods[rng_.next() % goods.size()];
+    bool up = rng_.chance(0.5);
+    // 追加的情报只作展示（不覆盖待定趋势，避免与第一条冲突）
+    rumorTexts_.push_back(std::string("【好友密报】跟你说个内部消息：「") + g->name + "」下周大概率要" +
+                          (up ? "涨" : "跌") + "，可别外传。");
 }
 
 bool Market::isSpecial(const std::string& locId, const std::string& goodsId) const {

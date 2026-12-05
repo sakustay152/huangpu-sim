@@ -35,7 +35,14 @@ ActionResult WorkCommand::execute(GameContext& ctx) const {
     const BalanceDef& b = ctx.config.balance();
     JobResult r = JobSystem(ctx.config).work(ctx);
     ctx.time->spendHours(b.workHours, "打工");
-    return {r.ok, true, r.msg + "（连轴 " + std::to_string(b.workHours) + " 小时班）"};
+    std::string msg = r.msg + "（连轴 " + std::to_string(b.workHours) + " 小时班）";
+    // R8：打工小费 —— 15% 概率客人多给 ¥20-50
+    if (r.ok && ctx.rng.chance(0.15)) {
+        const int tip = ctx.rng.range(20, 50);
+        ctx.player->wallet().add(tip);
+        msg += "｜有小客人多给了 ¥" + std::to_string(tip) + " 小费！";
+    }
+    return {r.ok, true, msg};
 }
 
 ActionResult StudyCommand::execute(GameContext& ctx) const {
@@ -45,8 +52,14 @@ ActionResult StudyCommand::execute(GameContext& ctx) const {
         return {false, false, "体力不支，看不进书……（学习需要 " +
                                   std::to_string(b.studyStamina) + " 点体力，回宿舍睡一觉）"};
     std::string msg;
-    const int gain = ctx.player->study().study(mode_, ctx.player->energy(),
-                                               ctx.time->week(), msg);
+    int gain = ctx.player->study().study(mode_, ctx.player->energy(),
+                                         ctx.time->week(), msg);
+    // R7：心流时刻 —— 10% 概率沉浸学习额外 +2 分
+    if (ctx.rng.chance(0.10)) {
+        ctx.player->addStudy(2);
+        msg += "，进入心流状态！";
+        gain += 2;
+    }
     ctx.time->spendHours(b.studyHours, "学习");
     ctx.time->markStudied();
     return {true, true, msg + "，平时分 +" + std::to_string(gain) +
@@ -133,13 +146,22 @@ ActionResult SocialPickCommand::execute(GameContext& ctx) const {
         return {false, false, "体力不支，提不起劲聊天……（社交需要 " +
                                   std::to_string(b.socialStamina) + " 点体力）"};
     ctx.time->spendHours(b.socialHours, "社交");
-    ctx.npcs->markSocial(npcId_, ctx.time->week());
+    // R5 社交疲劳：同一天对同一 NPC 第二次社交，好感收益减半
+    const bool tired = ctx.npcs->socializedToday(npcId_, ctx.time->week(), ctx.time->day());
+    // R6 生日周：NPC 生日所在教学周好感双倍
+    const bool birthday = ctx.time->week() == NpcSystem::birthWeek(npcId_);
+    int delta = delta_;
+    if (tired) delta = delta >= 0 ? std::max(1, delta / 2) : std::min(-1, delta / 2);
+    if (birthday) delta *= 2;
+    ctx.npcs->markSocial(npcId_, ctx.time->week(), ctx.time->day());
     int before = ctx.npcs->affinity(npcId_);
-    ctx.npcs->addAffinity(npcId_, delta_);
+    ctx.npcs->addAffinity(npcId_, delta);
     int after = ctx.npcs->affinity(npcId_);
     std::string msg = "和" + n->name + "：「" + text_ + "」——好感 " +
-                      (delta_ >= 0 ? "+" : "") + std::to_string(delta_) +
+                      (delta >= 0 ? "+" : "") + std::to_string(delta) +
                       "（" + std::to_string(before) + "→" + std::to_string(after) + "）";
+    if (tired) msg += "（今天已经聊过一次，效果减半）";
+    if (birthday) msg += "🎂 今天是TA的生日，好感双倍！";
     for (int gate : {30, 60, 80}) {
         if (before < gate && after >= gate) {
             msg += "｜解锁新渠道！";
@@ -174,7 +196,7 @@ ActionResult GiftCommand::execute(GameContext& ctx) const {
     int before = ctx.npcs->affinity(npcId_);
     ctx.npcs->addAffinity(npcId_, pool->giftAffinity);
     int after = ctx.npcs->affinity(npcId_);
-    ctx.npcs->markSocial(npcId_, ctx.time->week());
+    ctx.npcs->markSocial(npcId_, ctx.time->week(), ctx.time->day());
     return {true, true, "把「" + g->name + "」送给了" + n->name + "——好感 +" +
                             std::to_string(pool->giftAffinity) +
                             "（" + std::to_string(before) + "→" + std::to_string(after) + "）"};

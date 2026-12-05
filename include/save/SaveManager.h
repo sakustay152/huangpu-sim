@@ -25,6 +25,7 @@ public:
 
     bool save(int slot, const Json& data, std::string* err = nullptr);
     Json load(int slot, std::string* err = nullptr); // 失败返回 null 且带 err
+    bool remove(int slot, std::string* err = nullptr); // R7：删除槽位存档（不存在也返回 true）
     std::vector<SlotInfo> listSlots() const;
 
 private:

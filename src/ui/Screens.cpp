@@ -490,7 +490,7 @@ void StockScreen::draw() {
     drawButtonRow(kBtnRow1, {
         {"[1:买入100]", [this] { clickBuy(100); }},
         {"[2:买入1000]", [this] { clickBuy(1000); }},
-        {"[3:买入All]", [this] { clickBuy(game_.ctx()->player->wallet().get()); }},
+        {"[3:买入All]", [this] { clickBuy(game_.ctx()->stock->maxBuyBudget(game_.ctx()->player->wallet().get())); }},
         {"[4:清仓]", [this] { clickSellAll(); }},
     });
     drawButtonRow(kBtnRow2, {
@@ -577,7 +577,7 @@ void StockScreen::handleInput(const std::string& in) {
     if (tokens.empty()) return;
     if (tokens[0] == "b" && tokens.size() >= 2) {
         int yuan = 0;
-        if (tokens[1] == "all") yuan = c->player->wallet().get();
+        if (tokens[1] == "all") yuan = c->stock->maxBuyBudget(c->player->wallet().get());
         else {
             try {
                 yuan = std::stoi(tokens[1]);
@@ -816,6 +816,14 @@ void EndingScreen::draw() {
          " ｜ 学长 " + std::to_string(c->npcs->affinity("senior")) +
          " ｜ 学姐 " + std::to_string(c->npcs->affinity("xuejie")));
     line("本学期交易笔数：" + std::to_string(c->player->ledger().size()));
+    // R10：收入四线构成
+    line("收入构成：打工 +¥" + std::to_string(c->player->incomeWork()) +
+         "（小费 +¥" + std::to_string(c->player->incomeTip()) + "）· 市场净 " +
+         (c->player->incomeMarketNet() >= 0 ? "+" : "") +
+         std::to_string(c->player->incomeMarketNet()) +
+         " · 股市 " + (c->player->incomeStock() >= 0 ? "+" : "") +
+         std::to_string(c->player->incomeStock()) +
+         " · 分红 +¥" + std::to_string(c->player->incomeDiv()));
     rule();
     line("[任意键] 继续");
 }
@@ -845,10 +853,15 @@ void AchievementsScreen::draw() {
                    if (!c->flags->has("ach_" + a.id)) ++n;
                return n;
            }()) + "/" + std::to_string(c->config.achievements().size()) + "）");
+    // 展示规则：已解锁 → 名字 + 描述 + 获取条件；未解锁 → 只显示名字
     for (const auto& a : c->config.achievements()) {
         bool got = c->flags->has("ach_" + a.id);
-        line(std::string(got ? "✔ " : "？ ") + console::paint(a.name, got ? console::YELLOW : console::DIM) +
-             "——" + a.desc);
+        if (got) {
+            line(console::paint("✔ " + a.name, console::YELLOW) + "——" + a.desc);
+            line("    获取条件：" + console::paint(a.hint, console::DIM));
+        } else {
+            line(console::paint("？ " + a.name + "（？？？？？）", console::DIM));
+        }
     }
     rule();
     line("[任意键] 返回");

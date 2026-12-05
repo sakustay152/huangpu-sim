@@ -2,12 +2,14 @@
 
 #include <algorithm>
 
+#include "core/ConfigDefs.h"
 #include "core/ConfigManager.h"
 #include "core/DomainEvents.h"
 #include "core/EventBus.h"
 #include "core/GameContext.h"
 #include "economy/Market.h"
 #include "events/EventScheduler.h"
+#include "player/Inventory.h"
 #include "player/Player.h"
 #include "player/StudySystem.h"
 #include "story/NpcSystem.h"
@@ -85,6 +87,18 @@ void WeekSettlement::settleStudy() {
 void WeekSettlement::applyScheduledEffects() {
     // 延迟效果到期的本周生效（如借室友的钱被归还）
     ctx_.events->applyDueEffects(ctx_);
+    // R4：NPC 回礼 —— 好感 ≥80 的 NPC 每周 60% 概率回赠专属礼物
+    for (const auto& n : ctx_.config.npcs()) {
+        if (ctx_.npcs->affinity(n.id) < 80) continue;
+        const SocialPoolDef* pool = ctx_.config.socialPool(n.id);
+        if (!pool || pool->giftGoods.empty()) continue;
+        if (!ctx_.rng.chance(0.60)) continue;
+        const GoodsDef* g = ctx_.config.goods(pool->giftGoods);
+        if (!g) continue;
+        ctx_.player->inventory().add(pool->giftGoods, 1, 0.0, g->slots);
+        rep_.lines.push_back("【回礼】" + n.name + "偷偷塞给你一件「" + g->name +
+                             "」（好感满了，TA记得你的好）");
+    }
 }
 
 void WeekSettlement::settleStocks() {
@@ -92,8 +106,18 @@ void WeekSettlement::settleStocks() {
     long long interest = ctx_.stock->chargeWeeklyInterest();
     if (interest > 0)
         rep_.lines.push_back("【股市】融资利息 -¥" + std::to_string(interest) +
-                             "（负债按周计息）");
+                             "（负债按周计息；杠杆越高利率越高）");
+    // 周分红除息：持股时按概率派现（先分红再波动）
+    const double div = ctx_.stock->maybeDividend(ctx_);
+    if (div > 0.0) {
+        ctx_.player->wallet().add(static_cast<int>(div));
+        ctx_.player->addIncomeDiv(static_cast<long long>(div)); // R10：分红统计
+        rep_.lines.push_back("【股市】浦江文旅分红派现 +¥" + std::to_string(static_cast<int>(div)) +
+                             "（股价已除息回落）");
+    }
     ctx_.stock->onTick(ctx_); // 周日股价也波动一格
+    if (const std::string& n = ctx_.stock->notice(); !n.empty())
+        rep_.lines.push_back("【股市】" + n);
 }
 
 void WeekSettlement::settleEnergy() {
@@ -127,6 +151,8 @@ void WeekSettlement::refreshMarketAndRumors() {
     ctx_.market->syncWeek(newWeek);
     ctx_.market->onWeekStart();   // 新一周趋势（消化上周的情报）
     ctx_.market->rollRumor();     // 摇下周的新情报
+    // R3：室友好友情报翻倍 —— 好感 ≥60 追加一条好友密报
+    if (ctx_.npcs->affinity("roommate") >= 60) ctx_.market->rollExtraRumor();
     ctx_.rumors = ctx_.market->rumorTexts();
     if (!ctx_.rumors.empty())
         rep_.lines.push_back(ctx_.rumors.front());
