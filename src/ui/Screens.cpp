@@ -490,7 +490,7 @@ void StockScreen::draw() {
     drawButtonRow(kBtnRow1, {
         {"[1:买入100]", [this] { clickBuy(100); }},
         {"[2:买入1000]", [this] { clickBuy(1000); }},
-        {"[3:买入All]", [this] { clickBuy(game_.ctx()->player->wallet().get()); }},
+        {"[3:买入All]", [this] { clickBuy(game_.ctx()->stock->maxBuyBudget(game_.ctx()->player->wallet().get())); }},
         {"[4:清仓]", [this] { clickSellAll(); }},
     });
     drawButtonRow(kBtnRow2, {
@@ -577,7 +577,7 @@ void StockScreen::handleInput(const std::string& in) {
     if (tokens.empty()) return;
     if (tokens[0] == "b" && tokens.size() >= 2) {
         int yuan = 0;
-        if (tokens[1] == "all") yuan = c->player->wallet().get();
+        if (tokens[1] == "all") yuan = c->stock->maxBuyBudget(c->player->wallet().get());
         else {
             try {
                 yuan = std::stoi(tokens[1]);

@@ -10,7 +10,7 @@
   "first_gold": {
     "name": "第一桶金",
     "desc": "总资产首次达到 ¥8,000",
-    "hint": "期末总资产（现金 + 库存估值）达到 ¥8,000",
+    "hint": "让总资产达到 ¥8,000。",
     "conditions": [{ "type": "totalAssetsMin", "value": 8000 }]
   },
 
@@ -33,9 +33,9 @@
   },
 
   "lever_survivor": {
-    "name": "杠杆幸存者",
-    "desc": "使用过杠杆且没有走到破产结局",
-    "hint": "在炒股屏开过杠杆（x2/x5）买入，并且整个学期没有触发《破产清算》",
+    "name": "融资初体验",
+    "desc": "第一次用融资买入股票。",
+    "hint": "选择两倍或五倍杠杆，完成一次买入。",
     "conditions": [{ "type": "hasFlag", "flag": "lever_used" }]
   },
 
@@ -49,14 +49,14 @@
   "tycoon": {
     "name": "校园富豪",
     "desc": "总资产达到 ¥100,000",
-    "hint": "期末总资产（现金 + 库存估值）达到 ¥100,000 —— 大腿级的倒卖 + 炒股才能达成",
+    "hint": "让总资产达到 ¥100,000。",
     "conditions": [{ "type": "totalAssetsMin", "value": 100000 }]
   },
 
   "first_trade": {
     "name": "初入股海",
     "desc": "完成人生第一笔股票交易",
-    "hint": "在炒股屏买入任意金额的浦江文旅（SHU），从此就是有持仓的人了",
+    "hint": "在炒股页完成一次买入。下单时记得给佣金留出现金。",
     "conditions": [{ "type": "hasFlag", "flag": "stock_traded" }]
   },
 

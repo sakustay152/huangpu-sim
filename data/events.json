@@ -2,11 +2,11 @@
   // ============ 固定节点（5）============
   {
     "id": "w1_opening", "type": "fixed", "week": 1, "once": true,
-    "name": "开学 · 十六周教学，两场考试",
-    "text": "9 月的第一个周一，你把爸妈给的生活费数了三遍：3000 块。室友阿灿躺在床上刷手机：『听说这学期你不打算要家里钱了？十六个教学周，再加第 17、18 周的考试周——黄浦江边上，又多一个赶日子的人。』",
+    "name": "开学 · 账本的第一页",
+    "text": "九月，阿灿把你拉进了校园二手群。你翻开新账本，记下第一笔生活费：3000 元。桌上的课表排了十六个教学周，最后两周用红笔圈着「考试」。",
     "choices": [
       {
-        "text": "在账本第一页写下目标：期末攒够下学期学费",
+        "text": "记下目标：攒够学费，门门及格",
         "effects": [{ "type": "flag", "flag": "goal_set" }]
       },
       { "text": "走一步看一步", "effects": [] }
@@ -118,20 +118,20 @@
   {
     "id": "near_expiry", "type": "random", "weight": 10, "cooldown": 4,
     "name": "临期打折",
-    "text": "教育超市角落贴出告示：『零食箱临期特惠，整箱 120 元清仓』——原价的三分之一。但是临期货，得快出手。",
+    "text": "教育超市把八箱临期零食推到门边。理货员问你：「这一批共 120 元，能一起带走吗？」",
     "conditions": [
       { "type": "locationIs", "location": "store" },
       { "type": "minMoney", "value": 150 }
     ],
     "choices": [
       {
-        "text": "低价吃进两箱",
+        "text": "付 120 元，收下八箱",
         "effects": [
           { "type": "money", "amount": -120 },
           { "type": "item", "goods": "snack_box", "qty": 8 }
         ]
       },
-      { "text": "临期的东西不碰", "effects": [] }
+      { "text": "这批先留给别人", "effects": [] }
     ]
   },
   {
@@ -173,13 +173,13 @@
   },
   {
     "id": "auntie", "type": "random", "weight": 10, "cooldown": 3,
-    "name": "阿姨手抖",
-    "text": "食堂阿姨今天手一抖，你餐盘里的红烧肉堆成了小山——而你只点了一荤一素。",
+    "name": "饭后的小工",
+    "text": "午饭刚散场，两处都缺人。窗口盘点结 30 元，帮阿姨收一排餐盘结 15 元。",
     "conditions": [{ "type": "locationIs", "location": "canteen" }],
     "choices": [
-      { "text": "默默吃完，血赚一顿", "effects": [{ "type": "money", "amount": 30 }] },
+      { "text": "帮窗口盘点，领 30 元", "effects": [{ "type": "money", "amount": 30 }] },
       {
-        "text": "留下来帮忙收餐台",
+        "text": "收拾餐台，领 15 元",
         "effects": [{ "type": "money", "amount": 15 }]
       }
     ]
@@ -197,7 +197,7 @@
   {
     "id": "recruit", "type": "random", "weight": 20, "cooldown": 2,
     "name": "社团招新",
-    "text": "大学生活动中心门口摆满摊位，苏晴站在文创社的桌子后面朝你招手：『来玩啊，我们缺一个会算账的！』",
+    "text": "大学生活动中心门口摆满摊位，罗露西站在文创社的桌子后面朝你招手：『来玩啊，我们缺一个会算账的！』",
     "conditions": [
       { "type": "locationIs", "location": "club" },
       { "type": "weekBetween", "min": 1, "max": 3 },
@@ -229,33 +229,33 @@
   },
   {
     "id": "market_surge", "type": "random", "weight": 8, "cooldown": 4,
-    "name": "游资进场",
-    "text": "盘后突发消息：有游资盯上了校园概念股，讨论区瞬间沸腾。徽章、充电宝和演出门票的讨论热度直线飙升。",
+    "name": "临时加场",
+    "text": "活动群里发来加场通知，摊主开始补徽章和充电宝，也有人四处求票。你要把消息转进二手群吗？",
     "conditions": [
       { "type": "weekBetween", "min": 3, "max": 16 }
     ],
     "choices": [
       {
-        "text": "连夜挂单跟风",
+        "text": "转发消息，留意三天的货价",
         "effects": [
           { "type": "priceShock", "goods": "badge", "mult": 1.3, "days": 3 },
           { "type": "priceShock", "goods": "powerbank", "mult": 1.25, "days": 3 },
           { "type": "priceShock", "goods": "show_ticket", "mult": 1.3, "days": 3 }
         ]
       },
-      { "text": "游资套路深，不跟", "effects": [] }
+      { "text": "先等等演出安排", "effects": [] }
     ]
   },
   {
     "id": "market_panic", "type": "random", "weight": 8, "cooldown": 4,
-    "name": "散户踩踏",
-    "text": "一篇《校园倒卖暴雷实录》在讨论区置顶，恐慌情绪蔓延，持币的人争相甩卖日常物资。",
+    "name": "二手群的甩卖潮",
+    "text": "几位摊主急着回笼现金，咖啡券、数据线和零食箱接连降价。群里有人整理了这三样货的报价。",
     "conditions": [
       { "type": "weekBetween", "min": 3, "max": 16 }
     ],
     "choices": [
       {
-        "text": "趁机低价扫货",
+        "text": "收下报价，留意三天的低价",
         "effects": [
           { "type": "priceShock", "goods": "coffee_ticket", "mult": 0.75, "days": 3 },
           { "type": "priceShock", "goods": "cable", "mult": 0.7, "days": 3 },
@@ -268,7 +268,7 @@
   {
     "id": "club_fund_missing", "type": "random", "weight": 8, "cooldown": 4,
     "name": "社团经费失踪",
-    "text": "文艺部的活动经费对不上账，苏晴急得在活动中心团团转——上面要查账了。",
+    "text": "文艺部的活动经费对不上账，罗露西急得在活动中心团团转——上面要查账了。",
     "conditions": [
       { "type": "locationIs", "location": "club" },
       { "type": "affinityMin", "npc": "xuejie", "value": 20 }
@@ -314,10 +314,10 @@
   {
     "id": "secondhand_flood", "type": "random", "weight": 9, "cooldown": 3,
     "name": "二手群涌进新人",
-    "text": "期末临近，阿灿的二手群一夜涌进两百个新人，求购教材的消息刷了满屏。",
+    "text": "阿灿的二手群一夜涌进两百个新人，求购教材的消息刷了满屏。",
     "choices": [
       {
-        "text": "顺势清一波教材库存",
+        "text": "把教材求购消息转进楼层群",
         "effects": [{ "type": "priceShock", "goods": "used_book", "mult": 1.25, "days": 3 }]
       },
       { "text": "让阿灿自己应付", "effects": [{ "type": "affinity", "npc": "roommate", "delta": -3 }] }
@@ -326,7 +326,7 @@
   {
     "id": "senior_trip", "type": "random", "weight": 7, "cooldown": 4,
     "name": "学长回乡",
-    "text": "陈默学长家里有急事，回了趟老家，他 图书馆的考研摊位和一摞资料没人看管。",
+    "text": "陈默临时买了回家的车票。图书馆门口，他把一摞资料拢齐，问你这两天能不能替他看摊。",
     "conditions": [
       { "type": "locationIs", "location": "library" },
       { "type": "affinityMin", "npc": "senior", "value": 20 }
@@ -395,7 +395,7 @@
   {
     "id": "inner_ticket", "type": "npc", "npc": "xuejie", "minAffinity": 60, "once": true,
     "name": "学姐的内部票",
-    "text": "菊文化节前夜，苏晴神秘地压低声音：『社团内部票，渠道价给你。外面抢破头的那场演出——你敢不敢接？』",
+    "text": "彩排散场，罗露西收好节目单，压低声音：『社团内部票，渠道价给你。外面抢破头的那场演出——你敢不敢接？』",
     "conditions": [{ "type": "locationIs", "location": "club" }],
     "choices": [
       {

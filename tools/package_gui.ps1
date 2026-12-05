@@ -1,22 +1,35 @@
-﻿# tools/package_gui.ps1 - local zip for the GUI full edition (no upload)
+﻿# 打包 Windows GUI、运行数据、贴图和音乐。存档留在玩家的游戏目录中。
+param(
+    [string]$Executable = 'build-rel/huangpu_gui.exe',
+    [string]$Output = 'huangpu-sim-v1.3.0-gui-full-win64.zip'
+)
 $ErrorActionPreference = 'Stop'
-$root = 'D:\面向对象程序设计\HuangpuSim'
-$stage = Join-Path $root 'build-rel\stage_gui'
-$zipPath = Join-Path $root 'huangpu-sim-v1.2.6-gui-full-win64.zip'
+$repo = Split-Path -Parent $PSScriptRoot
+if (![IO.Path]::IsPathRooted($Executable)) { $Executable = Join-Path $repo $Executable }
+if (![IO.Path]::IsPathRooted($Output)) { $Output = Join-Path $repo $Output }
+$exe = Get-Item -LiteralPath $Executable
+if ($exe.PSIsContainer) { throw "请选择已经编译的 huangpu_gui.exe" }
 
-if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-New-Item -ItemType Directory -Path $stage | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $stage 'data') | Out-Null
-
-Copy-Item -LiteralPath (Join-Path $root 'build-rel\huangpu_gui.exe') -Destination $stage
-foreach ($json in (Get-ChildItem -LiteralPath (Join-Path $root 'data') -Filter *.json)) {
-    Copy-Item -LiteralPath $json.FullName -Destination (Join-Path $stage 'data')
-}
-Copy-Item -LiteralPath (Join-Path $root 'tools\release-notes\使用说明-GUI.txt') -Destination $stage
-
-if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+$dataDirectory = Get-Item -LiteralPath (Join-Path $repo 'data')
+$instructions = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'release-notes/使用说明-GUI.txt')
+$files = Get-ChildItem -LiteralPath $dataDirectory.FullName -Recurse -File
+$temporary = Join-Path (Split-Path -Parent $Output) ('.huangpu-' + [guid]::NewGuid() + '.zip')
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
-Remove-Item -LiteralPath $stage -Recurse -Force
-$z = Get-Item -LiteralPath $zipPath
-Write-Host ('ZIP-OK: ' + $z.Name + '  ' + [math]::Round($z.Length / 1KB) + ' KB')
+try {
+    $archive = [IO.Compression.ZipFile]::Open($temporary, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $exe.FullName, 'huangpu_gui.exe') | Out-Null
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $instructions.FullName, $instructions.Name) | Out-Null
+        foreach ($file in $files) {
+            $relative = $file.FullName.Substring($dataDirectory.FullName.Length + 1).Replace('\', '/')
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, "data/$relative") | Out-Null
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    Move-Item -LiteralPath $temporary -Destination $Output -Force
+} finally {
+    if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
+}
+Get-Item -LiteralPath $Output

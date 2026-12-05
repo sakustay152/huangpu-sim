@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 
 #include "core/ConfigManager.h"
@@ -208,7 +209,7 @@ double StockSystem::maybeDividend(GameContext& ctx) {
     bar.c = exPrice;
     price_ = exPrice;
     step(ctx, exPrice, bar); // 除息缺口柱（内部可能触发爆仓检查）
-    char buf[72];
+    char buf[160];
     std::snprintf(buf, sizeof(buf), "【分红】每股派息 %.1f%%，派现 ¥%lld（股价同步除息回落）",
                   rate * 100, static_cast<long long>(cash));
     if (notice_.empty()) notice_ = buf;
@@ -245,37 +246,76 @@ void StockSystem::liquidate(GameContext& ctx) {
               " 全部损失）";
     roundTrips_++; // 爆仓也算一个回合（惨败）
     losses_++;
-    realizedTotal_ += -(static_cast<long long>(std::llround(principal_)));
+    const long long loss = proceeds - debt - std::llround(principal_);
+    realizedTotal_ += loss;
+    ctx.player->addIncomeStock(loss);
+    ctx.updateBankruptcyFlag();
     holdBars_ = 0;
     shares_ = 0;
     costBasis_ = 0.0;
     principal_ = 0.0;
     loan_ = 0;
 }
+StockBuyQuote StockSystem::quoteBuy(int yuan) const {
+    StockBuyQuote q;
+    if (yuan <= 0 || !(price_ > 0)) return q;
+    const double quantity = std::floor(static_cast<double>(yuan) * leverage() / price_ + 1e-10);
+    const auto& b = cfg_.balance();
+    const int limit = std::numeric_limits<int>::max();
+    if (quantity > limit - shares_ || (quantity + shares_) * price_ > limit) {
+        q.tooLarge = true;
+        return q;
+    }
+    q.shares = static_cast<int>(quantity);
+    if (q.shares == 0) return q;
+    q.value = static_cast<int>(std::llround(q.shares * price_));
+    q.commission = std::max(b.stockMinFee, static_cast<int>(std::llround(q.value * b.stockCommissionRate)));
+    const int own = std::min(q.value, yuan);
+    if (own > limit - q.commission) { q.tooLarge = true; return q; }
+    q.cash = own + q.commission;
+    q.loan = q.value - own;
+    return q;
+}
+
+int StockSystem::maxBuyBudget(int cash) const {
+    int lo = 0, hi = std::max(0, cash);
+    while (lo < hi) {
+        const int mid = lo + static_cast<int>((static_cast<long long>(hi) - lo + 1) / 2);
+        const auto q = quoteBuy(mid);
+        if (!q.tooLarge && q.cash <= cash) lo = mid;
+        else hi = mid - 1;
+    }
+    return quoteBuy(lo).shares > 0 ? lo : 0;
+}
+
+StockSaleQuote StockSystem::quoteSale(int shares, double price) const {
+    if (shares <= 0) return {};
+    const auto& b = cfg_.balance();
+    const double gross = shares * price;
+    StockSaleQuote q;
+    q.commission = std::max<long long>(b.stockMinFee, std::llround(gross * b.stockCommissionRate));
+    q.stamp = std::max<long long>(b.stockMinFee, std::llround(gross * b.stockStampTax));
+    q.proceeds = std::max(0LL, std::llround(gross) - q.commission - q.stamp);
+    return q;
+}
+
 TradeResult StockSystem::buy(GameContext& ctx, int yuan) {
-    const BalanceDef& b = cfg_.balance();
-    if (yuan <= 0) return {false, "投入金额必须为正", 0};
-    if (!ctx.player->energy().spend(b.staminaStockCost))
-        return {false, "体力不支，盯不动盘了（需要 " + std::to_string(b.staminaStockCost) +
-                           " 点体力，回宿舍休息恢复）", 0};
+    const auto q = quoteBuy(yuan);
+    if (yuan <= 0) return {false, "请输入正整数金额。", 0};
+    if (q.tooLarge) return {false, "订单金额超过单笔上限。", 0};
+    if (!q.shares) return {false, "金额不足一股。现价 ¥" + fmtPrice(price_), 0};
+    if (!ctx.player->wallet().canAfford(q.cash))
+        return {false, "现金不足。本单共需 ¥" + std::to_string(q.cash) +
+                       "，含佣金 ¥" + std::to_string(q.commission) + "。", 0};
+    const int stamina = cfg_.balance().staminaStockCost;
+    if (!ctx.player->energy().spend(stamina))
+        return {false, "体力不足。交易需要 " + std::to_string(stamina) + " 点体力。", 0};
 
-    int lev = leverage();
-    if (lev >= 2) ctx.flags->set("lever_used"); // 成就：杠杆幸存者
-    ctx.flags->set("stock_traded");             // R18 成就：首笔交易
-    int sharesNew = static_cast<int>(std::floor(static_cast<double>(yuan) * lev / price_));
-    if (sharesNew <= 0)
-        return {false, "金额太小，买不起一手（现价 ¥" + fmtPrice(price_) + "）", 0};
-
-    int cost = static_cast<int>(std::llround(sharesNew * price_));
-    int borrowed = std::max(0, cost - yuan); // 融资部分
-    // R15：手续费改革 —— 佣金（双边，低费率 + 最低 ¥5）
-    int fee = std::max(b.stockMinFee,
-                       static_cast<int>(std::llround(cost * b.stockCommissionRate)));
-    int outlay = std::min(cost, yuan); // 自有资金实付
-    if (!ctx.player->wallet().canAfford(outlay + fee))
-        return {false, "现金不够（还要留 ¥" + std::to_string(fee) + " 佣金）", 0};
-
-    ctx.player->wallet().spend(outlay + fee);
+    const int sharesNew = q.shares, cost = q.value, borrowed = q.loan;
+    const int fee = q.commission, outlay = q.cash - fee, lev = leverage();
+    ctx.player->wallet().spend(q.cash);
+    if (lev >= 2) ctx.flags->set("lever_used");
+    ctx.flags->set("stock_traded");
     loan_ += borrowed;
     costBasis_ += cost;
     principal_ += outlay + fee; // 自有本金：实付现金 + 买入佣金
@@ -295,14 +335,9 @@ TradeResult StockSystem::sellAll(GameContext& ctx) {
         return {false, "体力不支…（需要 " + std::to_string(b.staminaStockCost) + " 点体力）", 0};
 
     int heldShares = shares_;
-    double proceedsD = positionValue();
-    // R15：卖出 = 佣金 + 印花税（均含最低 ¥5）
-    const int commission =
-        std::max(b.stockMinFee, static_cast<int>(std::llround(proceedsD * b.stockCommissionRate)));
-    const int stamp = std::max(b.stockMinFee,
-                               static_cast<int>(std::llround(proceedsD * b.stockStampTax)));
-    const int fee = commission + stamp;
-    int proceeds = std::max(0, static_cast<int>(std::llround(proceedsD)) - fee);
+    const auto sale = quoteSale(heldShares, price_);
+    const int fee = static_cast<int>(sale.commission + sale.stamp);
+    const int proceeds = static_cast<int>(sale.proceeds);
     long long debt = loan_;
     long long principal = static_cast<long long>(std::llround(principal_));
 
@@ -348,15 +383,18 @@ TradeResult StockSystem::setLeverage(int lev) {
 }
 
 // R9：杠杆分级利息 —— 杠杆越高融资越贵
-long long StockSystem::chargeWeeklyInterest() {
-    if (loan_ <= 0) return 0;
+long long StockSystem::weeklyInterest(long long debt) const {
+    if (debt <= 0) return 0;
     const BalanceDef& b = cfg_.balance();
     const int lev = leverage();
     double rate = b.stockLoanWeeklyRate;
     if (lev >= 5) rate = b.stockLoanRateX5;
     else if (lev >= 2) rate = b.stockLoanRateX2;
-    long long interest = static_cast<long long>(std::llround(loan_ * rate));
-    if (interest <= 0) interest = 1;
+    return std::max(1LL, std::llround(debt * rate));
+}
+
+long long StockSystem::chargeWeeklyInterest() {
+    const auto interest = weeklyInterest(loan_);
     loan_ += interest;
     return interest;
 }

@@ -1,6 +1,6 @@
 // ============================================================
-// [main] GUI 完整版入口（组长 A · v1.2.6 本地版（纯净界面），不上传）
-// Win32 + GDI 窗口界面 + WinMM 程序化音频（BGM 循环 + 音效），
+// [main] GUI 完整版入口（v1.3.0 校园经营版）
+// Win32 + GDI 窗口界面、地点贴图与 WinMM 循环配乐。
 // 复用与控制台完全相同的核心层（GameContext / Session / 命令 /
 // 周结算 / 结局判定 / 存档），只替换"屏幕层"。
 // 用法：huangpu_gui.exe [--data 目录] [--seed N] [--selftest]
@@ -16,6 +16,9 @@
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
+#include <fstream>
+#include <array>
+#include "SceneTextures.h"
 #include <iostream>
 #include <map>
 #include <memory>
@@ -60,7 +63,10 @@ static std::wstring toW(const std::string& s) {
     if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
     return w;
 }
-static std::string fmtMoney(int v) { return "¥" + std::to_string(v); }
+static std::string fmtMoney(long long v) {
+    auto amount = std::to_string(v);
+    return v < 0 ? "-¥" + amount.substr(1) : "¥" + amount;
+}
 static std::string fmtPrice(double v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.2f", v);
@@ -435,6 +441,7 @@ static bool startBgm() {
     g_hdr.dwFlags = WHDR_BEGINLOOP | WHDR_ENDLOOP;
     g_hdr.dwLoops = 0xFFFFFFFF;
     waveOutPrepareHeader(g_hWave, &g_hdr, sizeof(g_hdr));
+    if (g_muted) waveOutPause(g_hWave);
     waveOutWrite(g_hWave, &g_hdr, sizeof(g_hdr));
     return true;
 }
@@ -466,8 +473,8 @@ static void switchTrack(const std::string& name) {
     g_hdr.dwFlags = WHDR_BEGINLOOP | WHDR_ENDLOOP;
     g_hdr.dwLoops = 0xFFFFFFFF;
     waveOutPrepareHeader(g_hWave, &g_hdr, sizeof(g_hdr));
-    waveOutWrite(g_hWave, &g_hdr, sizeof(g_hdr));
     if (g_muted) waveOutPause(g_hWave);
+    waveOutWrite(g_hWave, &g_hdr, sizeof(g_hdr));
 }
 
 // R5：音量档位 0..4（静音仍用独立开关）
@@ -480,19 +487,42 @@ static void setMuted(bool m) {
     g_muted = m;
     if (!g_hWave) return;
     if (m) waveOutPause(g_hWave);
-    else waveOutRestart(g_hWave);
+    else { waveOutSetVolume(g_hWave, volumeWord()); waveOutRestart(g_hWave); }
 }
 
-static void init() {
+// 配乐为单声道 22050 Hz / 16 位 PCM，播放缓冲只保留 WAV 的采样数据。
+static void loadLoop(const std::filesystem::path& dir, const char* name,
+                     std::vector<BYTE>& pcm, void (*fallback)()) {
+    std::ifstream file(dir / (std::string(name) + ".wav"), std::ios::binary | std::ios::ate);
+    if (file && file.tellg() > 44 && file.tellg() <= 16 * 1024 * 1024) {
+        const auto length = static_cast<size_t>(file.tellg());
+        file.seekg(0);
+        std::array<BYTE,44> h{};
+        file.read(reinterpret_cast<char*>(h.data()), h.size());
+        auto word = [&](int i) { return h[i] | (h[i+1] << 8); };
+        auto dword = [&](int i) { return unsigned(word(i)) | (unsigned(word(i+2)) << 16); };
+        if (file && !memcmp(h.data(), "RIFF", 4) && !memcmp(h.data()+8, "WAVEfmt ", 8) &&
+            dword(16)==16 && word(20)==1 && word(22)==1 && dword(24)==kRate &&
+            word(32)==2 && word(34)==16 && !memcmp(h.data()+36, "data", 4) &&
+            dword(40)==length-44 && length%2==0) {
+            pcm.resize(length-44);
+            if (file.read(reinterpret_cast<char*>(pcm.data()), pcm.size())) return;
+        }
+    }
+    fallback();
+    pcm.erase(pcm.begin(),pcm.begin()+44); // bundled synthesizer also produces a WAV header
+}
+
+static void init(const std::filesystem::path& dir) {
     if (g_ready) return;
     buildSfx();
-    buildBgm();
-    buildStockBgm();
-    buildCanteenBgm();
-    buildStoreBgm();
-    buildLibraryBgm();
-    buildWestgateBgm();
-    buildClubBgm(); // 地点专属主题
+    loadLoop(dir, "dorm", g_bgm, buildBgm);
+    loadLoop(dir, "stock", g_bgmStock, buildStockBgm);
+    loadLoop(dir, "canteen", g_bgmCanteen, buildCanteenBgm);
+    loadLoop(dir, "store", g_bgmStore, buildStoreBgm);
+    loadLoop(dir, "library", g_bgmLibrary, buildLibraryBgm);
+    loadLoop(dir, "westgate", g_bgmWestgate, buildWestgateBgm);
+    loadLoop(dir, "club", g_bgmClub, buildClubBgm);
     g_ready = true;
     startBgm();
 }
@@ -555,6 +585,7 @@ enum BtnCode {
     B_BACK,
     B_SO_OPT, B_SO_GIFT, // arg=选项下标
     B_ST_B1, B_ST_B10, B_ST_BALL, B_ST_SELL, B_ST_LEV, B_ST_LEARN, B_ST_CAFF, B_ST_BARS,
+    B_ST_PERCENT, B_ST_SCENARIO, B_ST_FOCUS,
     B_ST_INPUT, B_ST_BACKSPACE, B_ST_CLEAR, B_ST_BUYCUSTOM, // R14：自定义金额输入
     B_CONFIRM_OK, B_CONFIRM_CANCEL, // R13：确认弹窗
     B_SL_SLOT, // arg=槽位
@@ -699,8 +730,9 @@ public:
 
     Screen sc = SC_TITLE;
     bool saveMode_ = false;
-    int chartBars_ = 32; // 炒股屏可见 K 线根数（R2：16/32/48 可调）
+    int chartBars_ = 32; // 可见 K 线根数
     // R14：自定义金额输入
+    int scenario_ = 0; // hypothetical change in percent for a single order
     bool inputActive_ = false;
     std::string inputStr_;
     // R13：大额交易/删档确认弹窗
@@ -726,7 +758,7 @@ public:
     std::string saveDir_; // R6：GUI 配置文件目录
     std::string slFeedback_;
     std::string soFeedback_;
-    std::string stFeedback_ = "股价随你的每次行动与周日结算走一根 K 线。";
+    std::string stFeedback_ = "选一档本金查看预计扣款。每次成交消耗体力，行动推进后刷新 K 线。";
     // 社交
     struct SocialOpt { std::string text; int delta; };
     std::vector<SocialOpt> soOpts_;
@@ -765,7 +797,7 @@ public:
             audio::setMuted(ju::getOr(j, "muted", false));
             audio::setVolume(ju::getOr(j, "volume", 2));
             const int cb = ju::getOr(j, "chartBars", 32);
-            if (cb == 16 || cb == 32 || cb == 48) chartBars_ = cb;
+            if (cb == 16 || cb == 32 || cb == 48 || cb == 96) chartBars_ = cb;
         } catch (...) { // 首次启动无配置文件
         }
     }
@@ -784,6 +816,7 @@ public:
     void newGame() {
         ctx = std::make_unique<GameContext>(cfg, rng, bus);
         ctx->initNewGame();
+        msgLog_.clear();
         evQueue_.clear();
         evCur_ = nullptr;
         evResolved_ = false;
@@ -793,7 +826,7 @@ public:
         endingPage_ = 0;
         sc = SC_CAMPUS;
         mkFeedback_ = "买低卖高，限购每日刷新。";
-        stFeedback_ = "股价随你的每次行动与周日结算走一根 K 线。";
+        stFeedback_ = "选一档本金查看预计扣款。每次成交消耗体力，行动推进后刷新 K 线。";
         ctx->lastFeedback = "开学了。启动资金 ¥" + std::to_string(cfg.balance().startMoney) +
                             "，这学期不再向家里要钱。\n提示：移动 → 市场低买高卖；打工稳赚不赔；"
                             "24:00 前回宿舍睡觉（熬过凌晨 2 点会昏迷）；校园按钮下有耗时/体力标注。";
@@ -949,6 +982,7 @@ public:
         endingPage_ = 0;
         endAfterRep_ = false;
         sc = SC_TITLE;
+        audio::switchTrack("campus");
         audio::play("open");
     }
 
@@ -986,15 +1020,16 @@ public:
     }
 
     // ---- 炒股按钮（镜像 StockScreen） ----
-    void stockBuy(int yuan) {
+    bool stockBuy(int yuan) {
         GameContext* c = ctx.get();
-        if (!c) return;
+        if (!c) return false;
         TradeResult r = c->stock->buy(*c, yuan);
         stFeedback_ = r.msg;
         pushMsg(r.msg);
         audio::play(r.ok ? (yuan >= 5000 ? "bigbuy" : "buy") : "error");
         if (r.ok) stockNoticeSfx();
         checkBankruptcy();
+        return r.ok;
     }
     void stockSell() {
         GameContext* c = ctx.get();
@@ -1070,8 +1105,7 @@ public:
             stFeedback_ = "金额要是正整数。";
             return;
         }
-        stockBuy(yuan);
-        pushMsg(stFeedback_);
+        if (!stockBuy(yuan)) return;
         inputActive_ = false;
         inputStr_.clear();
     }
@@ -1118,13 +1152,21 @@ public:
 // 绘制
 // ============================================================
 static GuiApp* g_app = nullptr;
+static SceneTextures scenes;
+static void drawBackdrop(Canvas& cv) {
+    const std::string id = g_app->ctx ? g_app->ctx->locationId : "westgate";
+    if (!scenes.draw(cv.dc,id,ui::kW,ui::kH))
+        cv.fill(RECT{0,0,ui::kW,ui::kH},kPal[C_BG]);
+}
 static std::vector<ui::Btn> g_btns;
 static HWND g_hwnd = nullptr;
 static HDC g_memDC = nullptr;
 static HBITMAP g_memBmp = nullptr;
 static HFONT g_fS, g_fM, g_fL, g_fXL;
+static bool g_frameDirty = true;
 
 static void invalidate() {
+    g_frameDirty = true;
     if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
@@ -1161,8 +1203,8 @@ static void drawTopBar(Canvas& cv) {
     cv.bar(x, 18, 120, 16, ratio, stamCol);
     std::string stam = "体力 " + std::to_string(c->player->energy().get()) + "/" +
                        std::to_string(c->player->energy().max());
-    // R13：体力 < 20 时闪烁警告（0.5s 周期）
-    const bool blink = ratio < 0.2 && (GetTickCount() / 500) % 2 == 0;
+    // 低体力时交替显示数值与提醒。
+    const bool blink = c->player->energy().get() < 20 && (GetTickCount() / 500) % 2 == 0;
     cv.textN(x, 38, blink ? "⚠ 体力告急！快去睡觉" : stam,
              blink ? kPal[ui::C_RED] : kPal[ui::C_DIM], cv.fS);
     x += 140;
@@ -1188,8 +1230,7 @@ static void drawFeedback(Canvas& cv, int x, int y, int maxW, const std::string& 
 }
 
 static void drawTitle(Canvas& cv) {
-    RECT full{0, 0, ui::kW, ui::kH};
-    cv.fill(full, kPal[ui::C_BG]);
+
     // R8：装饰边框（金色外框 + 暗色内框）
     {
         RECT outer{24, 24, ui::kW - 24, ui::kH - 24};
@@ -1207,15 +1248,15 @@ static void drawTitle(Canvas& cv) {
             L"· 校 园 浮 生 录 ·", kPal[ui::C_CYAN], cv.fL);
     cv.text((ui::kW - cv.textW(L"别人向东追日出，你向西赶日落。", cv.fM)) / 2, 240,
             L"别人向东追日出，你向西赶日落。", kPal[ui::C_TEXT], cv.fM);
-    cv.text((ui::kW - cv.textW(L"—— 一个上海书大学生的十八周。", cv.fM)) / 2, 268,
-            L"—— 一个上海书大学生的十八周。", kPal[ui::C_DIM], cv.fM);
+    cv.text((ui::kW - cv.textW(L"三千元生活费，十八周校园生意。", cv.fM)) / 2, 268,
+            L"三千元生活费，十八周校园生意。", kPal[ui::C_DIM], cv.fM);
     int bx = (ui::kW - 280) / 2;
     cv.button(bx, 340, 280, 52, "新学期开始", B_TITLE_NEW, 0, true, ui::C_BTN);
     cv.button(bx, 404, 280, 52, "读取存档", B_TITLE_LOAD);
     cv.button(bx, 468, 280, 52, "玩法说明", B_TITLE_HELP);
     cv.button(bx, 532, 280, 52, "退出", B_TITLE_EXIT);
-    cv.text((ui::kW - cv.textW(L"v1.2.6 · GUI 完整版（纯净界面）· 面向对象程序设计课程项目", cv.fS)) / 2,
-            640, L"v1.2.6 · GUI 完整版（纯净界面）· 面向对象程序设计课程项目",
+    cv.text((ui::kW - cv.textW(L"v1.3.0 · 校园经营与模拟交易", cv.fS)) / 2,
+            640, L"v1.3.0 · 校园经营与模拟交易",
             kPal[ui::C_DIM], cv.fS);
 }
 
@@ -1228,16 +1269,15 @@ static void drawCampus(Canvas& cv) {
         const LocationDef* locT = c->config.location(c->locationId);
         std::string wt = "《黄埔江上又一人》· 第" + std::to_string(c->time->week()) + "周 · " +
                          (locT ? locT->name : c->locationId) +
-                         " — GUI 完整版 v1.2.6";
+                         " — 校园经营版 v1.3.0";
         static std::wstring lastTitle;
         if (lastTitle != toW(wt)) {
             lastTitle = toW(wt);
             if (g_hwnd) SetWindowTextW(g_hwnd, lastTitle.c_str());
         }
     }
-    // 统一暗色背景（v1.2.6：移除地点场景绘制，保持界面干净）
-    RECT full{0, 0, ui::kW, ui::kH};
-    cv.fill(full, kPal[ui::C_BG]);
+
+
     const LocationDef* loc = c->config.location(c->locationId);
     int y = 84;
     std::string head = "当前地点：" + (loc ? loc->name : c->locationId) +
@@ -1270,7 +1310,7 @@ static void drawCampus(Canvas& cv) {
         for (auto rit = shown.rbegin(); rit != shown.rend(); ++rit, ++ln)
             cv.text(40, y + 8 + ln * 22, *rit, ln == 0 ? kPal[ui::C_CYAN] : kPal[ui::C_DIM], cv.fM);
         if (app.msgLog_.empty())
-            cv.text(40, y + 8, L"（还没有行动记录 —— 移动、买卖、学习都会记录在这里）",
+            cv.text(40, y + 8, L"移动、交易与学习的记录会显示在这里。",
                     kPal[ui::C_DIM], cv.fM);
     }
     y += 112;
@@ -1297,7 +1337,7 @@ static void drawCampus(Canvas& cv) {
               std::to_string(c->config.balance().socialHours) + "小时·" +
                   std::to_string(c->config.balance().socialStamina) + "体力");
     cv.button(gx + 5 * (bw + gap), gy, bw, bh, "睡觉", B_C_SLEEP, 0, true, ui::C_BTN,
-              "次日8点 · 越睡越回血");
+              "睡到次日 8 点 · 恢复体力");
     gy += bh + gap;
     cv.button(gx, gy, bw, bh, "背包", B_C_INV);
     cv.button(gx + (bw + gap), gy, bw, bh, "快进到周日", B_C_FINISH, 0, true, ui::C_BTN,
@@ -1305,7 +1345,7 @@ static void drawCampus(Canvas& cv) {
     cv.button(gx + 2 * (bw + gap), gy, bw, bh, "存档", B_C_SAVE);
     cv.button(gx + 3 * (bw + gap), gy, bw, bh, "读档", B_C_LOAD);
     cv.button(gx + 4 * (bw + gap), gy, bw, bh, "炒股", B_C_STOCK, 0, true, ui::C_BTN,
-              "耗体力不耗时");
+              "行情、持仓与下单试算");
     cv.button(gx + 5 * (bw + gap), gy, bw, bh, "成就", B_C_ACH);
     gy += bh + gap;
     cv.button(gx, gy, bw, bh, "玩法说明", B_C_HELP);
@@ -1493,16 +1533,23 @@ static void drawSocial(Canvas& cv) {
 
 // R17：十字光标需要的全局鼠标坐标（WM_MOUSEMOVE 更新）
 static POINT g_mousePos{-1, -1};
+static constexpr RECT kStockChart{28, 80, 648, 390};
+static constexpr RECT kCrosshairArea{kStockChart.left, kStockChart.top + 52,
+                                    kStockChart.right - 57, kStockChart.bottom - 11};
 
-static void drawStockChart(Canvas& cv, RECT area) {
+static void drawStockChart(Canvas& cv) {
+    const RECT area = kStockChart;
     GameContext* c = g_app->ctx.get();
     const auto& bars = c->stock->bars();
     cv.panel(area);
     if (bars.size() < 2) {
-        cv.text(area.left + 12, area.top + 12, L"（暂无行情）", kPal[ui::C_DIM], cv.fM);
+        cv.textN(area.left+22,area.top+25,"浦江文旅（SHU）    开盘价 ¥" + fmtPrice(c->stock->price()),kPal[C_TITLE],cv.fL);
+        cv.textN(area.left+22,area.top+92,"等待第一根 K 线",kPal[C_TEXT],cv.fM);
+        cv.textN(area.left+22,area.top+124,"移动、学习或打工会推进行情。买卖只消耗体力。",kPal[C_DIM],cv.fM);
+        cv.textN(area.left+22,area.top+161,"先选一档本金，在右下角看预计股数、扣款和费用。",kPal[C_CYAN],cv.fS);
         return;
     }
-    const int kShow = g_app->chartBars_; // 根数可调（16/32/48）
+    const int kShow = g_app->chartBars_;
     const int kMaxShow = std::min(kShow, static_cast<int>(bars.size()));
     std::size_t start = bars.size() > static_cast<std::size_t>(kMaxShow)
                             ? bars.size() - static_cast<std::size_t>(kMaxShow)
@@ -1525,18 +1572,20 @@ static void drawStockChart(Canvas& cv, RECT area) {
     const bool hasVol = maxV > 0;
     const int volH = hasVol ? 56 : 0;
     const int volTop = area.bottom - 10 - volH;
-    const int chartH = area.bottom - 10 - volH - (area.top + 26);
+    const int plotTop = kCrosshairArea.top;
+    const int chartH = volTop - plotTop - 6;
     auto yOf = [&](double p) {
-        return area.top + 26 + static_cast<int>((hi - p) / (hi - lo) * chartH);
+        return plotTop + static_cast<int>((hi - p) / (hi - lo) * chartH);
     };
     // 横向网格 + 价格标签
     for (int g = 0; g <= 4; ++g) {
         double p = hi - (hi - lo) * g / 4.0;
         int y = yOf(p);
         HPEN pen = CreatePen(PS_DOT, 1, RGB(48, 56, 74));
-        SelectObject(cv.dc, pen);
+        auto previousPen = SelectObject(cv.dc, pen);
         MoveToEx(cv.dc, area.left + 8, y, nullptr);
         LineTo(cv.dc, area.right - 58, y);
+        SelectObject(cv.dc, previousPen);
         DeleteObject(pen);
         char buf[16];
         std::snprintf(buf, sizeof(buf), "%.1f", p);
@@ -1551,10 +1600,11 @@ static void drawStockChart(Canvas& cv, RECT area) {
     auto dashLine = [&](double p, COLORREF col, const std::string& tag) {
         if (p < lo || p > hi) return;
         HPEN pen = CreatePen(PS_DASH, 1, col);
-        SelectObject(cv.dc, pen);
+        auto previousPen = SelectObject(cv.dc, pen);
         int y = yOf(p);
         MoveToEx(cv.dc, area.left + 8, y, nullptr);
         LineTo(cv.dc, area.right - 58, y);
+        SelectObject(cv.dc, previousPen);
         DeleteObject(pen);
         cv.textN(area.left + 8, y - 16, tag + " " + fmtPrice(p), col, cv.fS);
     };
@@ -1563,8 +1613,6 @@ static void drawStockChart(Canvas& cv, RECT area) {
     // 蜡烛（统计涨跌根数）
     const int bw = (area.right - area.left - 70) / kMaxShow;
     int upCount = 0, downCount = 0;
-    HGDIOBJ oldPen = nullptr;
-    HGDIOBJ oldBr = nullptr;
     std::size_t idx = 0;
     for (std::size_t i = start; i < bars.size(); ++i, ++idx) {
         const StockBar& b = bars[i];
@@ -1574,8 +1622,7 @@ static void drawStockChart(Canvas& cv, RECT area) {
         const int x = area.left + 12 + static_cast<int>(idx) * bw + bw / 2;
         HPEN pen = CreatePen(PS_SOLID, 1, col);
         HBRUSH br = CreateSolidBrush(col);
-        oldPen = SelectObject(cv.dc, pen);
-        oldBr = SelectObject(cv.dc, br);
+        auto oldPen = SelectObject(cv.dc, pen);
         MoveToEx(cv.dc, x, yOf(b.h), nullptr);
         LineTo(cv.dc, x, yOf(b.l));
         int yTop = yOf(std::max(b.o, b.c));
@@ -1583,11 +1630,10 @@ static void drawStockChart(Canvas& cv, RECT area) {
         if (yBot - yTop < 1) yBot = yTop + 1;
         RECT body{x - bw / 2 + 1, yTop, x + bw / 2 - 1, yBot};
         FillRect(cv.dc, &body, br);
+        SelectObject(cv.dc,oldPen);
         DeleteObject(pen);
         DeleteObject(br);
     }
-    if (oldPen) SelectObject(cv.dc, oldPen);
-    if (oldBr) SelectObject(cv.dc, oldBr);
     // R3：均线 MA5/MA10/MA20（折线）
     auto drawMa = [&](int n, COLORREF col) {
         HPEN pen = CreatePen(PS_SOLID, 1, col);
@@ -1625,34 +1671,42 @@ static void drawStockChart(Canvas& cv, RECT area) {
     // 均价线（持仓时）
     if (avg > 0) {
         HPEN pen = CreatePen(PS_DASH, 1, kPal[ui::C_GOLD]);
-        SelectObject(cv.dc, pen);
+        auto previousPen = SelectObject(cv.dc, pen);
         int y = yOf(avg);
         MoveToEx(cv.dc, area.left + 8, y, nullptr);
         LineTo(cv.dc, area.right - 58, y);
+        SelectObject(cv.dc, previousPen);
         DeleteObject(pen);
-        cv.textN(area.left + 8, y - 16, "均价 " + fmtPrice(avg), kPal[ui::C_GOLD], cv.fS);
+        cv.textN(area.left + 138, y - 16, "均价 " + fmtPrice(avg), kPal[ui::C_GOLD], cv.fS);
     }
     // 现价虚线（青色）
     {
         HPEN pen = CreatePen(PS_DASH, 1, kPal[ui::C_CYAN]);
-        SelectObject(cv.dc, pen);
+        auto previousPen = SelectObject(cv.dc, pen);
         int y = yOf(cur);
         MoveToEx(cv.dc, area.left + 8, y, nullptr);
         LineTo(cv.dc, area.right - 58, y);
+        SelectObject(cv.dc, previousPen);
         DeleteObject(pen);
         cv.textN(area.right - 150, y + 2, "现价 " + fmtPrice(cur), kPal[ui::C_CYAN], cv.fS);
     }
-    const bool trendUp = upCount >= downCount;
+    const double latestChange = bars[bars.size() - 2].c > 0
+        ? (cur / bars[bars.size() - 2].c - 1.0) * 100.0 : 0.0;
+    char movement[32];
+    std::snprintf(movement, sizeof(movement), "%+.2f%%", latestChange);
+    cv.textN(area.left + 10, area.top + 29, "MA5", RGB(240,200,90), cv.fS);
+    cv.textN(area.left + 57, area.top + 29, "MA10", RGB(220,120,230), cv.fS);
+    cv.textN(area.left + 114, area.top + 29, "MA20", RGB(96,210,230), cv.fS);
     cv.textN(area.left + 10, area.top + 8,
              "浦江文旅（SHU） 近" + std::to_string(upCount + downCount) + "根 涨 " +
                  std::to_string(upCount) + " / 跌 " + std::to_string(downCount),
-             trendUp ? kPal[ui::C_UP] : kPal[ui::C_DOWN], cv.fM);
-    cv.textN(area.right - 160, area.top + 8, "现价 " + fmtPrice(cur),
-             kPal[ui::C_WHITE], cv.fM);
+             kPal[C_TITLE], cv.fM);
+    const std::string latest = "¥" + fmtPrice(cur) + "  " + movement;
+    cv.textN(area.right - 12 - cv.textW(toW(latest), cv.fM), area.top + 8, latest,
+             latestChange < 0 ? kPal[C_DOWN] : latestChange > 0 ? kPal[C_UP] : kPal[C_TEXT], cv.fM);
     // R17：十字光标 + OHLC 悬浮信息
     const POINT mp = g_mousePos;
-    if (mp.x >= area.left && mp.x <= area.right - 58 && mp.y >= area.top + 26 &&
-        mp.y <= area.bottom - 12) {
+    if (PtInRect(&kCrosshairArea, mp)) {
         int bi = (mp.x - area.left - 12) / bw;
         if (bi < 0) bi = 0;
         if (bi >= kMaxShow) bi = kMaxShow - 1;
@@ -1660,7 +1714,7 @@ static void drawStockChart(Canvas& cv, RECT area) {
         const int cx = area.left + 12 + bi * bw + bw / 2;
         HPEN pen = CreatePen(PS_DOT, 1, RGB(150, 160, 180));
         auto op = SelectObject(cv.dc, pen);
-        MoveToEx(cv.dc, cx, area.top + 26, nullptr);
+        MoveToEx(cv.dc, cx, plotTop, nullptr);
         LineTo(cv.dc, cx, area.bottom - 12);
         MoveToEx(cv.dc, area.left + 8, mp.y, nullptr);
         LineTo(cv.dc, area.right - 58, mp.y);
@@ -1672,8 +1726,8 @@ static void drawStockChart(Canvas& cv, RECT area) {
                       "开%.2f 高%.2f 低%.2f 收%.2f (%+.1f%%) 量%.0f", b.o, b.h, b.l, b.c,
                       chg, b.v);
         const int tw = cv.textW(toW(tip), cv.fS) + 16;
-        int tx = mp.x + 10;
-        if (tx + tw > area.right - 58) tx = mp.x - tw - 10;
+        const int tx = std::clamp(static_cast<int>(mp.x + 10), static_cast<int>(area.left + 4),
+                                   static_cast<int>(area.right) - tw - 4);
         RECT tipBox{tx, mp.y - 26, tx + tw, mp.y - 4};
         cv.fill(tipBox, RGB(12, 14, 20));
         HBRUSH frb = CreateSolidBrush(RGB(90, 100, 120));
@@ -1688,102 +1742,78 @@ static void drawStock(Canvas& cv) {
     GuiApp& app = *g_app;
     GameContext* c = app.ctx.get();
     drawTopBar(cv);
-    RECT chart{28, 80, 700, 470};
-    drawStockChart(cv, chart);
-    // 右侧信息栏（R20：ROE/持仓天数/账本/追保/风险提示）
-    RECT info{712, 80, ui::kW - 28, 470};
-    cv.panel(info);
-    int x = 726, y = 94;
-    auto line = [&](const std::string& k, const std::string& v, int col) {
-        cv.textN(x, y, k, kPal[ui::C_DIM], cv.fM);
-        cv.textN(x + 90, y, v, kPal[col], cv.fM);
-        y += 25;
+    auto& market = *c->stock;
+    const auto& balance = c->config.balance();
+    const int cash = c->player->wallet().get();
+    drawStockChart(cv);
+
+    cv.panel(RECT{662,80,972,390});
+    int y=90;
+    auto row = [&](const std::string& label, const std::string& value, int color=C_TEXT) {
+        cv.textN(676,y,label,kPal[C_DIM],cv.fS);
+        cv.textN(770,y,value,kPal[color],cv.fS);
+        y+=22;
     };
-    line("持仓", std::to_string(c->stock->shares()) + " 股",
-         c->stock->shares() > 0 ? ui::C_TEXT : ui::C_DIM);
-    if (c->stock->shares() > 0) {
-        line("市值", fmtPrice(c->stock->positionValue()), ui::C_TEXT);
-        line("浮动盈亏", (c->stock->unrealizedPnl() >= 0 ? "+" : "") +
-             fmtPrice(c->stock->unrealizedPnl()),
-             c->stock->unrealizedPnl() >= 0 ? ui::C_UP : ui::C_DOWN);
-        const double roe = c->stock->costBasis() > 0
-                               ? c->stock->unrealizedPnl() / c->stock->costBasis() * 100.0
-                               : 0.0;
-        char roeBuf[32];
-        std::snprintf(roeBuf, sizeof(roeBuf), "%+.1f%%", roe);
-        line("收益率 ROE", roeBuf, roe >= 0 ? ui::C_UP : ui::C_DOWN);
-        line("持仓时长", std::to_string(c->stock->holdBars()) + " 根 K 线", ui::C_TEXT);
-        line("均价成本", fmtPrice(c->stock->avgCost()), ui::C_TEXT);
+    row("我的持仓", std::to_string(market.shares())+" 股   ×"+std::to_string(market.leverage()),C_TITLE);
+    row("市值 / 均价",fmtPrice(market.positionValue())+" / "+fmtPrice(market.avgCost()));
+    row("净值 / 本金",fmtPrice(market.equity())+" / "+fmtPrice(market.principal()));
+    const double gain=market.equity()-market.principal();
+    row("持仓收益率", market.principal() > 0 ? fmtPrice(100 * gain / market.principal()) + "%" : "空仓",
+        market.shares() == 0 || gain == 0 ? C_DIM : gain > 0 ? C_UP : C_DOWN);
+    row("融资 / 周息","¥"+std::to_string(market.loan())+" / ¥"+std::to_string(market.weeklyInterest(market.loan())));
+    row("持有时长",std::to_string(market.holdBars())+" 根 K 线");
+    row("已完成交易",std::to_string(market.wins())+" 胜  "+std::to_string(market.losses())+" 负");
+    row("已实现盈亏", fmtMoney(market.realizedTotal()), market.realizedTotal()<0?C_DOWN:C_UP);
+    row("累计税费","¥"+std::to_string(market.totalFees()));
+    const int skill=c->player->stockSkill();
+    row("股力 "+std::to_string(skill),skill>=balance.stockSkillInsider ? "已解锁消息研判" :
+        skill>=balance.stockIndicatorSkill2 ? "已解锁主力动向" :
+        skill>=balance.stockIndicatorSkill1 ? "已解锁趋势指标" : "学习可解锁趋势指标",C_CYAN);
+    const int risk=market.marginCallLevel();
+    if (risk) row("保证金",risk==2?"净值低于本金的 35%":"净值低于本金的 60%",C_RED);
+    if (market.circuitBreakerBars()) row("熔断冷静期",std::to_string(market.circuitBreakerBars())+" 根 K 线",C_YELLOW);
+
+    cv.panel(RECT{662,402,972,687});
+    cv.textN(676,413,"下单试算",kPal[C_TITLE],cv.fL);
+    const int amount = app.inputStr_.empty() && !app.inputActive_ ? 100 : std::atoi(app.inputStr_.c_str());
+    const auto q=market.quoteBuy(amount);
+    cv.textN(676,451,"本笔本金 ¥"+std::to_string(amount)+"  ·  杠杆 ×"+std::to_string(market.leverage()),kPal[C_TEXT],cv.fM);
+    for (int i=0;i<3;++i) {
+        const int percent=std::array<int,3>{10,25,50}[i];
+        cv.button(676+96*i,479,90,30,std::to_string(percent)+"%",B_ST_PERCENT,percent,cash>0);
+    }
+    if (amount == 0 || !q.shares || q.tooLarge) {
+        const char* reason = amount == 0 ? "输入本金开始试算" :
+                             q.tooLarge ? "金额超过单笔上限" : "这笔本金不足一股";
+        cv.textN(676,525,reason,kPal[C_YELLOW],cv.fM);
     } else {
-        line("状态", "空仓观望", ui::C_DIM);
+        cv.textN(676,521,"预计 "+std::to_string(q.shares)+" 股  ·  扣款 ¥"+std::to_string(q.cash),
+                 kPal[q.cash>cash ? C_RED : C_TEXT],cv.fM);
+        cv.textN(676,551,"含佣金 ¥"+std::to_string(q.commission)+"  ·  融资 ¥"+std::to_string(q.loan),kPal[C_DIM],cv.fS);
+        const auto sale = market.quoteSale(q.shares, std::round(market.price() * (100 + app.scenario_)) / 100);
+        const long long pnl = sale.proceeds - q.loan - q.cash;
+        cv.textN(676,575,"卖出税费 " + fmtMoney(sale.commission + sale.stamp) +
+                 "  ·  首周利息 " + fmtMoney(market.weeklyInterest(q.loan)), kPal[C_DIM], cv.fS);
+        const char* warning = q.cash > cash ? "现金不足，需预留佣金" :
+            c->player->energy().get() < balance.staminaStockCost ? "体力不足，暂时无法买入" : nullptr;
+        if (warning) cv.textN(676,606,warning,kPal[C_YELLOW],cv.fM);
+        else cv.textN(676,606,"周内卖出净盈亏  " + fmtMoney(pnl), kPal[pnl>=0?C_UP:C_DOWN],cv.fM);
     }
-    line("净值", fmtPrice(c->stock->equity()),
-         c->stock->equity() >= 0 ? ui::C_TEXT : ui::C_RED);
-    line("融资欠款", fmtMoney(static_cast<int>(c->stock->loan())) + "（周息 " +
-         std::to_string(static_cast<int>((c->stock->leverage() >= 5
-                                              ? c->config.balance().stockLoanRateX5
-                                              : c->stock->leverage() >= 2
-                                                  ? c->config.balance().stockLoanRateX2
-                                                  : c->config.balance().stockLoanWeeklyRate) *
-                                         100)) + "%）",
-         c->stock->loan() > 0 ? ui::C_RED : ui::C_DIM);
-    line("杠杆", "x" + std::to_string(c->stock->leverage()), ui::C_YELLOW);
-    line("股力", std::to_string(c->player->stockSkill()) + "/" +
-         std::to_string(c->config.balance().stockSkillMax), ui::C_CYAN);
-    // R7：追保预警分级
-    if (c->stock->marginCallLevel() == 2)
-        line("⚠ 追保", "净值接近爆仓线！", ui::C_RED);
-    else if (c->stock->marginCallLevel() == 1)
-        line("⚠ 警告", "浮亏过半，注意止损", ui::C_YELLOW);
-    // R6：交易统计账本
-    line("交易账本", std::to_string(c->stock->roundTrips()) + " 回合 · 胜 " +
-         std::to_string(c->stock->wins()) + " 负 " + std::to_string(c->stock->losses()),
-         ui::C_TEXT);
-    line("累计手续费", fmtMoney(static_cast<int>(c->stock->totalFees())), ui::C_DIM);
-    line("累计已实现", (c->stock->realizedTotal() >= 0 ? "+" : "") +
-         fmtMoney(static_cast<int>(c->stock->realizedTotal())),
-         c->stock->realizedTotal() >= 0 ? ui::C_UP : ui::C_DOWN);
-    // R10：熔断状态
-    if (c->stock->circuitBreakerBars() > 0)
-        line("❄ 熔断", "冷静期剩 " + std::to_string(c->stock->circuitBreakerBars()) + " 根",
-             ui::C_CYAN);
-    // 指标解锁（股力 30/60/80）
-    if (c->player->stockSkill() >= c->config.balance().stockSkillInsider)
-        cv.textN(x, y, "指标：趋势✓ 庄家✓ 内幕嗅觉✓", kPal[ui::C_GOLD], cv.fS);
-    else if (c->player->stockSkill() >= c->config.balance().stockIndicatorSkill2)
-        cv.textN(x, y, "指标：趋势✓ 庄家动向✓（80 内幕嗅觉）", kPal[ui::C_GOLD], cv.fS);
-    else if (c->player->stockSkill() >= c->config.balance().stockIndicatorSkill1)
-        cv.textN(x, y, "指标：短期趋势✓（60 庄家动向）", kPal[ui::C_GOLD], cv.fS);
-    else
-        cv.textN(x, y, "指标：股力 30 趋势 / 60 庄家 / 80 内幕", kPal[ui::C_DIM], cv.fS);
-    y += 24;
-    cv.textN(x, y, "费率：佣金 0.08%（最低¥5）· 印花税 0.1%（卖）", kPal[ui::C_DIM], cv.fS);
-    y += 20;
-    if (!c->stock->notice().empty()) {
-        RECT nr{x - 6, y, ui::kW - 40, y + 66};
-        cv.fill(nr, RGB(70, 34, 34));
-        int n = 0;
-        for (const auto& w : cv.wrap(toW(c->stock->notice()), ui::kW - 60, cv.fS)) {
-            if (n >= 3) break;
-            cv.text(x, y + 6 + n * 18, w, kPal[ui::C_RED], cv.fS);
-            ++n;
-        }
-    }
-    // 操作按钮（R14：自定义金额输入框 + 第 4 行按钮）
-    const int bw = 148, bh = 46, gap = 12;
-    int bx = 28, by = 490;
+    cv.button(676,643,282,31,"模拟涨跌 "+std::to_string(app.scenario_)+"%  ·  切换",B_ST_SCENARIO);
+    const int bw=146, bh=37, gap=10;
+    int bx=28, by=402;
     cv.button(bx, by, bw, bh, "买入 100", B_ST_B1);
     cv.button(bx + (bw + gap), by, bw, bh, "买入 1000", B_ST_B10);
-    cv.button(bx + 2 * (bw + gap), by, bw, bh, "买入 全部现金", B_ST_BALL);
-    cv.button(bx + 3 * (bw + gap), by, bw, bh, "清仓", B_ST_SELL);
+    cv.button(bx + 2 * (bw + gap), by, bw, bh, "最大买入", B_ST_BALL);
+    cv.button(bx + 3 * (bw + gap), by, bw, bh, "清仓", B_ST_SELL,0,market.shares()>0);
     by += bh + gap;
-    std::string lev = "杠杆 x" + std::to_string(c->stock->leverage()) + " → 切换";
-    cv.button(bx, by, bw, bh, lev, B_ST_LEV);
+    std::string lev = "杠杆 ×" + std::to_string(market.leverage()) + (market.shares() > 0 ? "  持仓中" : "  切换");
+    cv.button(bx, by, bw, bh, lev, B_ST_LEV, 0, market.shares() == 0);
     cv.button(bx + (bw + gap), by, bw, bh,
-              "学股市知识 (-" + std::to_string(c->config.balance().learnStockStaminaCost) + "体力)",
+              "学股市 (-" + std::to_string(c->config.balance().learnStockStaminaCost) + "体力)",
               B_ST_LEARN);
     cv.button(bx + 2 * (bw + gap), by, bw, bh,
-              "咖啡提神 (+" + std::to_string(c->config.balance().caffeineStamina) + "体力)",
+              "喝咖啡 (+" + std::to_string(c->config.balance().caffeineStamina) + "体力)",
               B_ST_CAFF);
     cv.button(bx + 3 * (bw + gap), by, bw, bh,
               "K 线 x" + std::to_string(app.chartBars_) + " (8切换)", B_ST_BARS);
@@ -1797,9 +1827,10 @@ static void drawStock(Canvas& cv) {
         DeleteObject(frb);
         const std::string shown = app.inputStr_.empty() && !app.inputActive_
                                       ? "点击输入自定义金额…"
-                                      : "金额 ¥" + (app.inputStr_.empty() ? "_" : app.inputStr_) +
+                                      : "本金 ¥" + (app.inputStr_.empty() ? "_" : app.inputStr_) +
                                             (app.inputActive_ ? "｜回车买入" : "");
-        cv.textN(bx + 14, by + 13, shown, kPal[ui::C_WHITE], cv.fM);
+        if (cv.btns) cv.btns->push_back({ib,L"",B_ST_FOCUS});
+        cv.textN(bx + 12, by + 8, shown, kPal[ui::C_WHITE], cv.fM);
         cv.button(bx + 3 * (bw + gap), by, bw, bh,
                   app.inputActive_ ? "取消输入 (ESC)" : "输入金额 (9)", B_ST_INPUT);
     }
@@ -1810,7 +1841,13 @@ static void drawStock(Canvas& cv) {
               "买入 ¥" + (app.inputStr_.empty() ? "…" : app.inputStr_),
               B_ST_BUYCUSTOM, 0, !app.inputStr_.empty());
     cv.button(bx + 3 * (bw + gap), by, bw, bh, "返回 (ESC)", B_BACK);
-    drawFeedback(cv, 32, by + bh + 10, 660, app.stFeedback_, 2);
+    cv.panel(RECT{28,592,648,687});
+    drawFeedback(cv,40,600,595,app.stFeedback_,2);
+    if (!market.notice().empty())
+        for (const auto& line : cv.wrap(toW(market.notice()),594,cv.fS)) {
+            cv.text(40,654,line,kPal[C_YELLOW],cv.fS);
+            break;
+        }
 }
 
 static void drawSaveload(Canvas& cv) {
@@ -1901,14 +1938,14 @@ static void drawLog(Canvas& cv) {
         const int yStats = ui::kH - 108;
         RECT box{28, yStats, ui::kW - 28, yStats + 48};
         cv.fill(box, RGB(22, 26, 36));
-        cv.textN(40, yStats + 6, "学期统计：打工 +¥" + fmtMoney(static_cast<int>(c->player->incomeWork())) +
-                 "（小费 +¥" + fmtMoney(static_cast<int>(c->player->incomeTip())) + "）· 市场净 " +
+        cv.textN(40, yStats + 6, "学期统计：打工 +" + fmtMoney(static_cast<int>(c->player->incomeWork())) +
+                 "（小费 +" + fmtMoney(static_cast<int>(c->player->incomeTip())) + "）· 市场净 " +
                  (c->player->incomeMarketNet() >= 0 ? "+" : "") +
                  fmtMoney(static_cast<int>(c->player->incomeMarketNet())),
                  kPal[ui::C_TEXT], cv.fS);
         cv.textN(40, yStats + 26,
                  std::string("股市 ") + (c->player->incomeStock() >= 0 ? "+" : "") +
-                     fmtMoney(static_cast<int>(c->player->incomeStock())) + " · 分红 +¥" +
+                     fmtMoney(static_cast<int>(c->player->incomeStock())) + " · 分红 +" +
                      fmtMoney(static_cast<int>(c->player->incomeDiv())) + " · 成就 " +
                      std::to_string(achGot) + "/" +
                      std::to_string(c->config.achievements().size()),
@@ -1928,13 +1965,13 @@ static void drawHelp(Canvas& cv) {
         "· 学习有 10% 概率进入心流（额外 +2 分）；打工 15% 概率收到 ¥20-50 小费。",
         "· 社交疲劳：同一天对同一 NPC 第二次社交，好感收益减半；生日周好感双倍。",
         "· 室友好感 ≥60 → 每周两条情报；好感 ≥80 的 NPC 每周可能回赠专属礼物。",
-        "· 市场每周通胀 5‰（期末约 +8.5%）；单次买入 ≥10 件享 95 折大宗折扣。",
+        "· 市场每周通胀 5‰（期末约 +8.5%），单次买入满 5 件享 95 折。",
         "· 炒股：涨跌停 ±10%、成交量柱、MA5/10/20 均线、熔断冷静期、盘前跳空快讯、周分红。",
-        "· 炒股费率：佣金 0.08%（最低 ¥5）+ 印花税 0.1%（卖）；杠杆 x2 周息 3%、x5 周息 8%。",
-        "· 杠杆爆仓欠债 ≥ ¥3000 → 《破产清算》；追保预警：净值跌破本金 60%/35%。",
+        "· 佣金 0.08% 双边收取，印花税 0.1% 仅卖出收取，两项各最低 ¥5。",
+        "· 2 倍杠杆周息 3%，5 倍周息 8%。净值降至本金的 60% 或 35% 时分级提示。",
         "· 成就 9 个：达标自动弹提示；已解锁显示描述与条件，未解锁只见名字。",
         "· 消息日志：校园右下按钮或 F2/L 键，含学期收入统计页脚。",
-        "· 情报来自室友，每周一条，80% 准确 —— 剩下的 20% 就是人生。",
+        "· 炒股页可选择现金仓位，试算 ±5% 的短线盈亏。按 9 输入本金，回车提交。",
     };
     int y = 130;
     for (const char* l : lines) {
@@ -1949,7 +1986,7 @@ static void drawEvent(Canvas& cv) {
     const GameEvent* ev = app.evCur_;
     if (!ev) return;
     RECT dlg{120, 100, ui::kW - 120, ui::kH - 100};
-    cv.fill(RECT{0, 0, ui::kW, ui::kH}, RGB(8, 9, 14));
+    drawBackdrop(cv);
     g_btns.clear(); // 模态层：下层按钮不再响应点击
     cv.panel(dlg);
     cv.textN(dlg.left + 24, dlg.top + 18, "【" + ev->name + "】", kPal[ui::C_GOLD], cv.fL);
@@ -1979,7 +2016,7 @@ static void drawEvent(Canvas& cv) {
 static void drawReport(Canvas& cv) {
     GuiApp& app = *g_app;
     RECT dlg{150, 90, ui::kW - 150, ui::kH - 90};
-    cv.fill(RECT{0, 0, ui::kW, ui::kH}, RGB(8, 9, 14));
+    drawBackdrop(cv);
     g_btns.clear(); // 模态层：下层按钮不再响应点击
     cv.panel(dlg);
     cv.textN(dlg.left + 24, dlg.top + 16, "周日结算 · 第 " + std::to_string(app.rep_.week) + " 周结束",
@@ -2005,7 +2042,7 @@ static void drawEnding(Canvas& cv) {
     GameContext* c = app.ctx.get();
     const EndingDef* e = app.ending_;
     RECT dlg{110, 70, ui::kW - 110, ui::kH - 70};
-    cv.fill(RECT{0, 0, ui::kW, ui::kH}, RGB(8, 9, 14));
+    drawBackdrop(cv);
     g_btns.clear(); // 模态层：下层按钮不再响应点击
     cv.panel(dlg);
     if (app.endingPage_ == 1) {
@@ -2036,13 +2073,13 @@ static void drawEnding(Canvas& cv) {
                         " · 学长 " + std::to_string(c->npcs->affinity("senior")) +
                         " · 学姐 " + std::to_string(c->npcs->affinity("xuejie"));
     // R10：收入四线构成
-    std::string stat4 = "收入构成：打工 +¥" + fmtMoney(static_cast<int>(c->player->incomeWork())) +
-                        "（小费 +¥" + fmtMoney(static_cast<int>(c->player->incomeTip())) + "）· 市场净 " +
+    std::string stat4 = "收入构成：打工 +" + fmtMoney(static_cast<int>(c->player->incomeWork())) +
+                        "（小费 +" + fmtMoney(static_cast<int>(c->player->incomeTip())) + "）· 市场净 " +
                         (c->player->incomeMarketNet() >= 0 ? "+" : "") +
                         fmtMoney(static_cast<int>(c->player->incomeMarketNet())) +
                         " · 股市 " + std::string(c->player->incomeStock() >= 0 ? "+" : "") +
                         fmtMoney(static_cast<int>(c->player->incomeStock())) +
-                        " · 分红 +¥" + fmtMoney(static_cast<int>(c->player->incomeDiv()));
+                        " · 分红 +" + fmtMoney(static_cast<int>(c->player->incomeDiv()));
     cv.textN(dlg.left + 24, y, stat1, kPal[ui::C_CYAN], cv.fM);
     cv.textN(dlg.left + 24, y + 24, stat2, kPal[ui::C_TEXT], cv.fM);
     cv.textN(dlg.left + 24, y + 48, stat3, kPal[ui::C_TEXT], cv.fM);
@@ -2057,8 +2094,8 @@ static void drawEnding(Canvas& cv) {
 // R13：确认弹窗（大额交易/删档/快进防误触）
 static void drawConfirm(Canvas& cv) {
     GuiApp& app = *g_app;
-    RECT dlg{280, 240, ui::kW - 280, ui::kH - 240};
-    cv.fill(RECT{0, 0, ui::kW, ui::kH}, RGB(8, 9, 14));
+    RECT dlg{220, 226, ui::kW - 220, ui::kH - 206};
+    drawBackdrop(cv);
     g_btns.clear(); // 模态层：下层按钮不再响应点击
     cv.panel(dlg);
     cv.textN(dlg.left + 24, dlg.top + 20, "请确认操作", kPal[ui::C_GOLD], cv.fL);
@@ -2067,15 +2104,16 @@ static void drawConfirm(Canvas& cv) {
         cv.text(dlg.left + 24, y, w, kPal[ui::C_TEXT], cv.fM);
         y += 24;
     }
-    cv.button(dlg.left + 24, y + 16, 240, 48, "确认执行", B_CONFIRM_OK);
-    cv.button(dlg.left + 288, y + 16, 240, 48, "取消", B_CONFIRM_CANCEL);
+    const int gap = 16;
+    const int width = (dlg.right - dlg.left - 48 - gap) / 2;
+    cv.button(dlg.left + 24, y + 16, width, 48, "确认执行", B_CONFIRM_OK);
+    cv.button(dlg.left + 24 + width + gap, y + 16, width, 48, "取消", B_CONFIRM_CANCEL);
 }
 
 static void drawApp(Canvas& cv) {
     GuiApp& app = *g_app;
     g_btns.clear();
-    RECT full{0, 0, ui::kW, ui::kH};
-    cv.fill(full, kPal[ui::C_BG]);
+    drawBackdrop(cv);
     if (app.sc == SC_TITLE) {
         drawTitle(cv);
         return;
@@ -2113,7 +2151,8 @@ static void drawApp(Canvas& cv) {
 static void doBack() {
     GuiApp& app = *g_app;
     audio::play("open");
-    if (app.sc == SC_STOCK) { // 退出炒股屏 → 回到当前地点主题
+    if (app.sc == SC_STOCK) {
+        app.inputActive_=false; app.inputStr_.clear(); // 退出炒股屏 → 回到当前地点主题
         if (app.ctx) audio::switchTrack(audio::trackForLocation(app.ctx->locationId));
         else audio::switchTrack("campus");
     }
@@ -2131,8 +2170,19 @@ static bool needsConfirm(int code) {
 }
 static std::string confirmTextFor(int code, int arg) {
     switch (code) {
-    case B_ST_BALL:  return "确认把全部现金投入股市吗？\n市场有涨跌停与黑天鹅，满仓杠杆可能一夜爆仓。";
-    case B_ST_SELL:  return "确认清仓全部持仓吗？\n卖出将产生佣金 + 印花税，盈亏即刻落袋。";
+    case B_ST_BALL: {
+        const auto& ctx=*g_app->ctx;
+        auto q=ctx.stock->quoteBuy(ctx.stock->maxBuyBudget(ctx.player->wallet().get()));
+        return "按可用现金最大买入 " + std::to_string(q.shares) + " 股？\n扣款 ¥" +
+            std::to_string(q.cash) + "（含佣金 ¥" + std::to_string(q.commission) + "），融资 ¥" + std::to_string(q.loan);
+    }
+    case B_ST_SELL: {
+        const auto& stock=*g_app->ctx->stock;
+        const auto q=stock.quoteSale(stock.shares(),stock.price());
+        return "确认清仓 " + std::to_string(stock.shares()) + " 股？\n佣金 ¥" +
+            std::to_string(q.commission) + "，印花税 ¥" + std::to_string(q.stamp) +
+            "，偿还融资后净回款 ¥" + std::to_string(q.proceeds-stock.loan());
+    }
     case B_SL_DEL:   return "确认删除槽位 " + std::to_string(arg) + " 的存档吗？\n删除后无法恢复。";
     case B_C_FINISH: return "确认快进到周日结算吗？\n剩余天数会逐日睡过（体力回满），本周不再有行动机会。";
     }
@@ -2155,6 +2205,15 @@ static void onButton(int code, int arg) {
         }
         invalidate();
         return;
+    }
+    if (app.ctx && code == B_ST_BALL &&
+        !app.ctx->stock->maxBuyBudget(app.ctx->player->wallet().get())) {
+        app.stFeedback_ = "现金不足以买入一股并支付佣金。";
+        invalidate();
+        return;
+    }
+    if (app.ctx && code == B_ST_SELL && !app.ctx->stock->shares()) {
+        app.stFeedback_="当前空仓。"; invalidate(); return;
     }
     if (needsConfirm(code)) {
         app.confirm_ = {true, code, arg, confirmTextFor(code, arg)};
@@ -2187,10 +2246,10 @@ static void onButtonDirect(int code, int arg) {
     case B_C_FINISH:  app.finishWeekNow(); break;
     case B_C_SAVE:    app.saveMode_ = true; app.slFeedback_.clear(); app.sc = SC_SAVELOAD; audio::play("open"); break;
     case B_C_LOAD:    app.saveMode_ = false; app.slFeedback_.clear(); app.sc = SC_SAVELOAD; audio::play("open"); break;
-    case B_C_STOCK:   app.sc = SC_STOCK; audio::switchTrack("stock"); audio::play("open"); break;
+    case B_C_STOCK:   app.inputActive_=false; app.inputStr_.clear(); app.scenario_=0; app.sc = SC_STOCK; audio::switchTrack("stock"); audio::play("open"); break;
     case B_C_ACH:     app.sc = SC_ACH; audio::play("open"); break;
-    case B_C_HELP:    app.sc = SC_HELP; audio::play("open"); break;
-    case B_C_LOG:     app.sc = SC_LOG; audio::play("open"); break;
+    case B_C_HELP:    app.sc = SC_HELP; app.syncBgmToLocation(); audio::play("open"); break;
+    case B_C_LOG:     app.sc = SC_LOG; app.syncBgmToLocation(); audio::play("open"); break;
     case B_C_TITLE:   app.backToTitle(); break;
     case B_C_MUTE:    audio::setMuted(!audio::g_muted); g_app->saveGuiConfig(); break;
     // ---- 移动 ----
@@ -2225,19 +2284,33 @@ static void onButtonDirect(int code, int arg) {
     // ---- 炒股 ----
     case B_ST_B1:    app.stockBuy(100); break;
     case B_ST_B10:   app.stockBuy(1000); break;
-    case B_ST_BALL:  app.stockBuy(c->player->wallet().get()); break;
+    case B_ST_BALL:  app.stockBuy(c->stock->maxBuyBudget(c->player->wallet().get())); break;
     case B_ST_SELL:  app.stockSell(); break;
     case B_ST_LEV:   app.stockCycleLev(); break;
     case B_ST_LEARN: app.stockLearn(); break;
     case B_ST_CAFF:  app.stockCaffeine(); break;
-    case B_ST_BARS:  // R2：K 线根数 16 → 32 → 48 循环
-        app.chartBars_ = app.chartBars_ == 16 ? 32 : (app.chartBars_ == 32 ? 48 : 16);
+    case B_ST_BARS:
+        if (app.chartBars_ == 16) app.chartBars_ = 32;
+        else if (app.chartBars_ == 32) app.chartBars_ = 48;
+        else if (app.chartBars_ == 48) app.chartBars_ = 96;
+        else app.chartBars_ = 16;
         app.saveGuiConfig(); // R6：记住 K 线偏好
         audio::play("click");
         break;
+    case B_ST_PERCENT:
+        app.inputActive_ = true;
+        app.inputStr_ = std::to_string(static_cast<long long>(std::max(0,c->player->wallet().get())) * arg / 100);
+        break;
+    case B_ST_SCENARIO:
+        if (app.scenario_ == 5) app.scenario_ = -5;
+        else app.scenario_ += 5;
+        break;
+    case B_ST_FOCUS:
+        app.inputActive_ = true;
+        break;
     case B_ST_INPUT: // R14：切换自定义金额输入
         app.inputActive_ = !app.inputActive_;
-        if (app.inputActive_) app.inputStr_.clear();
+        app.inputStr_.clear();
         audio::play("open");
         break;
     case B_ST_BACKSPACE: // R14：退格
@@ -2326,25 +2399,25 @@ static void onClick(int px, int py) {
     }
 }
 
-// R17：鼠标坐标 → 十字光标（每次移动都更新）
-static void onMouseMove(int px, int py) {
-    g_mousePos = POINT{px, py};
-    if (g_app && g_app->sc == SC_STOCK) invalidate(); // 十字光标跟随鼠标重绘
-}
-
 // R14：WM_CHAR —— 金额输入模式只吃数字
 static void onChar(WPARAM ch) {
     GuiApp& app = *g_app;
-    if (!app.inputActive_) return;
+    if (app.sc != SC_STOCK || !app.inputActive_ || app.modalActive() || app.confirm_.active) return;
     if (ch >= '0' && ch <= '9') {
-        if (app.inputStr_.size() < 8) app.inputStr_.push_back(static_cast<char>(ch));
+        if (app.inputStr_.size() < 9) app.inputStr_.push_back(static_cast<char>(ch));
         invalidate();
     }
 }
 
 static void updateHover(int px, int py) {
-    onMouseMove(px, py); // R17：十字光标
-    POINT pt{px, py};
+    const POINT pt{px, py};
+    const bool chartVisible = g_app && g_app->ctx && g_app->sc == SC_STOCK &&
+                              !g_app->modalActive() && !g_app->confirm_.active &&
+                              g_app->ctx->stock->bars().size() >= 2;
+    const bool crosshairChanged = chartVisible &&
+        (pt.x != g_mousePos.x || pt.y != g_mousePos.y) &&
+        (PtInRect(&kCrosshairArea, pt) || PtInRect(&kCrosshairArea, g_mousePos));
+    g_mousePos = pt;
     int code = B_NONE, arg = -1;
     for (const auto& b : g_btns) {
         if (b.code != B_NONE && PtInRect(&b.rc, pt)) {
@@ -2353,7 +2426,7 @@ static void updateHover(int px, int py) {
             break;
         }
     }
-    if (code != g_hoverCode || arg != g_hoverArg) {
+    if (crosshairChanged || code != g_hoverCode || arg != g_hoverArg) {
         g_hoverCode = code;
         g_hoverArg = arg;
         invalidate();
@@ -2465,55 +2538,78 @@ static void onKey(WPARAM vk) {
 // 窗口过程
 // ============================================================
 // 窗口可拉伸呈现（v1.2.5）：逻辑画面固定 1000×700，按客户区等比缩放 + 黑边居中
-static int g_viewW = ui::kW, g_viewH = ui::kH; // 客户区物理尺寸
-static double g_scale = 1.0;                   // 缩放系数
-static int g_offX = 0, g_offY = 0;             // letterbox 偏移
+static RECT g_viewport{0, 0, ui::kW, ui::kH};
+static bool g_trackingMouse = false;
 
 static POINT logicalFromClient(int px, int py) {
-    if (g_scale <= 0) g_scale = 1.0;
-    return POINT{static_cast<int>((px - g_offX) / g_scale),
-                 static_cast<int>((py - g_offY) / g_scale)};
+    if (!PtInRect(&g_viewport, POINT{px, py})) return POINT{-1, -1};
+    return POINT{(px - g_viewport.left) * ui::kW / (g_viewport.right - g_viewport.left),
+                 (py - g_viewport.top) * ui::kH / (g_viewport.bottom - g_viewport.top)};
+}
+
+static void presentFrame(HDC target, const RECT& client) {
+    if (!g_memDC || IsRectEmpty(&g_viewport)) return;
+
+    // 只给留黑区域补色。游戏画面直接从缓冲区复制，避免客户区先黑一帧。
+    const RECT& view = g_viewport;
+    const RECT margins[] = {
+        {0, 0, client.right, view.top},
+        {0, view.bottom, client.right, client.bottom},
+        {0, view.top, view.left, view.bottom},
+        {view.right, view.top, client.right, view.bottom},
+    };
+    const auto black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+    for (const auto& margin : margins) {
+        if (!IsRectEmpty(&margin)) FillRect(target, &margin, black);
+    }
+    SetStretchBltMode(target, COLORONCOLOR);
+    StretchBlt(target, view.left, view.top, view.right - view.left, view.bottom - view.top,
+               g_memDC, 0, 0, ui::kW, ui::kH, SRCCOPY);
 }
 
 static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_ERASEBKGND:
+        // WM_PAINT 会覆盖整个失效区域。
+        return 1;
     case WM_PAINT: {
-        PAINTSTRUCT ps;
+        PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hwnd, &ps);
-        Canvas cv;
-        cv.dc = g_memDC;
-        cv.btns = &g_btns;
-        cv.fS = g_fS;
-        cv.fM = g_fM;
-        cv.fL = g_fL;
-        cv.fXL = g_fXL;
-        cv.hoverCode = g_hoverCode;
-        cv.hoverArg = g_hoverArg;
-        drawApp(cv);
-        // 等比缩放呈现：黑边填充 + StretchBlt 居中
-        RECT rcClient;
-        GetClientRect(hwnd, &rcClient);
-        HBRUSH bgb = CreateSolidBrush(RGB(6, 7, 10));
-        FillRect(hdc, &rcClient, bgb);
-        DeleteObject(bgb);
-        if (g_scale > 0) {
-            SetStretchBltMode(hdc, COLORONCOLOR);
-            StretchBlt(hdc, g_offX, g_offY,
-                       static_cast<int>(ui::kW * g_scale), static_cast<int>(ui::kH * g_scale),
-                       g_memDC, 0, 0, ui::kW, ui::kH, SRCCOPY);
+        if (g_memDC && g_frameDirty) {
+            Canvas cv;
+            cv.dc = g_memDC;
+            cv.btns = &g_btns;
+            cv.fS = g_fS;
+            cv.fM = g_fM;
+            cv.fL = g_fL;
+            cv.fXL = g_fXL;
+            cv.hoverCode = g_hoverCode;
+            cv.hoverArg = g_hoverArg;
+            drawApp(cv);
+            g_frameDirty = false;
         }
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        presentFrame(hdc, client);
         EndPaint(hwnd, &ps);
         return 0;
     }
     case WM_SIZE: {
-        g_viewW = LOWORD(lp);
-        g_viewH = HIWORD(lp);
-        g_scale = std::min(g_viewW / static_cast<double>(ui::kW),
-                           g_viewH / static_cast<double>(ui::kH));
-        if (g_scale <= 0) g_scale = 1.0;
-        g_offX = static_cast<int>((g_viewW - ui::kW * g_scale) / 2);
-        g_offY = static_cast<int>((g_viewH - ui::kH * g_scale) / 2);
-        invalidate();
+        const int width = LOWORD(lp), height = HIWORD(lp);
+        const double scale = std::min(width / static_cast<double>(ui::kW),
+                                      height / static_cast<double>(ui::kH));
+        const int contentWidth = static_cast<int>(ui::kW * scale);
+        const int contentHeight = static_cast<int>(ui::kH * scale);
+        const int left = (width - contentWidth) / 2;
+        const int top = (height - contentHeight) / 2;
+        g_viewport = RECT{left, top, left + contentWidth, top + contentHeight};
+        // 缩放使用已绘好的逻辑帧，等比映射后的鼠标位置另行更新。
+        POINT cursor{};
+        if (GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor)) {
+            const auto pos = logicalFromClient(cursor.x, cursor.y);
+            updateHover(pos.x, pos.y);
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
     case WM_GETMINMAXINFO: { // 最小可拉到约 500×380 客户区，再小就不给拉了
@@ -2528,19 +2624,30 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSEMOVE: {
+        if (!g_trackingMouse) {
+            TRACKMOUSEEVENT event{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+            g_trackingMouse = TrackMouseEvent(&event) != FALSE;
+        }
         const POINT p = logicalFromClient(static_cast<short>(LOWORD(lp)),
                                           static_cast<short>(HIWORD(lp)));
         updateHover(p.x, p.y);
         return 0;
     }
+    case WM_MOUSELEAVE:
+        g_trackingMouse = false;
+        updateHover(-1, -1);
+        return 0;
     case WM_CHAR:
         onChar(wp);
         return 0;
     case WM_KEYDOWN:
         onKey(wp);
         return 0;
-    case WM_TIMER: // R13：心跳重绘（闪烁动画）
-        if (g_app && g_app->ctx) invalidate();
+    case WM_TIMER:
+        if (wp == 1 && g_app && g_app->ctx && !g_app->modalActive() &&
+            !g_app->confirm_.active && g_app->ctx->player->energy().get() < 20) {
+            invalidate();
+        }
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd, 1);
@@ -2611,10 +2718,28 @@ static int runSelfTest() {
         sfCheck(ts.ok, "卖出咖啡券 x1");
 
         // 6. 炒股：买入 → 清仓
+        const auto walletBefore=ctx.player->wallet().get();
+        const auto energyBeforeOrder=ctx.player->energy().get();
+        const auto untouched=ctx.stock->toJson();
+        sfCheck(!ctx.stock->buy(ctx,1).ok && !ctx.stock->buy(ctx,walletBefore+999).ok &&
+                ctx.player->energy().get()==energyBeforeOrder && ctx.player->wallet().get()==walletBefore &&
+                ctx.stock->toJson()==untouched && !ctx.flags->has("stock_traded"),
+                "无效订单不扣体力、现金或解锁成就");
+        const auto maxBudget=ctx.stock->maxBuyBudget(walletBefore);
+        const auto maximum=ctx.stock->quoteBuy(maxBudget);
+        sfCheck(maximum.shares>0 && maximum.cash<=walletBefore &&
+                (maxBudget==walletBefore || ctx.stock->quoteBuy(maxBudget+1).cash>walletBefore),
+                "最大买入自动预留佣金");
+        const auto estimate=ctx.stock->quoteBuy(100);
         TradeResult sb = ctx.stock->buy(ctx, 100);
+        sfCheck(sb.ok && walletBefore-ctx.player->wallet().get()==estimate.cash &&
+                ctx.stock->shares()==estimate.shares, "买入实扣与试算一致");
+        const auto saleEstimate=ctx.stock->quoteSale(ctx.stock->shares(),ctx.stock->price());
         sfCheck(sb.ok && ctx.stock->shares() > 0, "炒股买入建仓");
         TradeResult ss = ctx.stock->sellAll(ctx);
         sfCheck(ss.ok && ctx.stock->shares() == 0, "清仓平掉");
+        sfCheck(ctx.player->wallet().get()==walletBefore-estimate.cash+saleEstimate.proceeds-estimate.loan,
+                "清仓实收与试算一致");
 
         // 7. 咖啡提神
         int energyBefore = ctx.player->energy().get();
@@ -2791,6 +2916,30 @@ static int runSelfTest() {
             if (a.hint.empty()) hasHint = false;
         sfCheck(hasHint, "全部成就带 hint 获取条件文本");
 
+        // 杠杆买入、跨周利息与强平账本采用同一个净现金口径。
+        {
+            Random testRng(193);
+            EventBus testBus;
+            GameContext financed(app.cfg, testRng, testBus);
+            financed.initNewGame();
+            financed.stock->setLeverage(5);
+            const int before = financed.player->wallet().get();
+            const auto q = financed.stock->quoteBuy(600);
+            const auto order = financed.stock->buy(financed, 600);
+            sfCheck(order.ok && q.loan > 0 && q.loan == financed.stock->loan() &&
+                    before - financed.player->wallet().get() == q.cash,
+                    "杠杆买入与试算一致");
+            const auto expectedInterest = financed.stock->weeklyInterest(q.loan);
+            const auto interest = financed.stock->chargeWeeklyInterest();
+            sfCheck(expectedInterest > 0 && interest == expectedInterest &&
+                    financed.stock->loan() == q.loan + interest, "融资周息与试算一致");
+            financed.stock->applyExternalShock(financed, 0.6);
+            const auto pnl = financed.player->wallet().get() - before;
+            sfCheck(financed.stock->shares() == 0 && financed.stock->loan() == 0 &&
+                    pnl < -q.cash && financed.stock->realizedTotal() == pnl &&
+                    financed.player->incomeStock() == pnl, "爆仓亏损包含融资缺口");
+        }
+
         // 13. 结局判定 + 重新开局
         app.ctx->flags->set("bankrupt");
         app.checkBankruptcy();
@@ -2841,11 +2990,22 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     // 兼容从 build/ 或 build-gui/ 目录启动：向上找 data/
     namespace fs = std::filesystem;
     std::string saveDir = "saves";
+    if (dataDir == "data" && !fs::exists("data/balance.json") && !fs::exists("../data/balance.json")) {
+        std::wstring executable(32768, L'\0');
+        const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+        if (length && length < executable.size()) {
+            executable.resize(length);
+            const auto directory = fs::path(executable).parent_path();
+            if (fs::exists(directory / "data" / "balance.json")) SetCurrentDirectoryW(directory.c_str());
+        }
+    }
     if (!fs::exists(dataDir + "/balance.json") && fs::exists("../data/balance.json")) {
         dataDir = "../data";
         saveDir = "../saves";
     }
 
+    // --selftest 会写入多个槽位，使用独立目录避免覆盖真实进度。
+    if (selftest) saveDir = "selftest-saves";
     try {
         static GuiApp app(dataDir, saveDir, seed); // 大对象：静态存储期
         g_app = &app;
@@ -2855,11 +3015,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         SetProcessDPIAware();
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
-        wc.style = CS_HREDRAW | CS_VREDRAW;
         wc.lpfnWndProc = wndProc;
         wc.hInstance = hInst;
         wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
-        wc.hbrBackground = CreateSolidBrush(kPal[ui::C_BG]);
         wc.lpszClassName = L"HuangpuSimGui";
         wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));      // IDI_APPLICATION
         RegisterClassExW(&wc);
@@ -2867,7 +3025,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         RECT wr{0, 0, ui::kW, ui::kH};
         AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE); // v1.2.5：恢复可拉伸边框
         g_hwnd = CreateWindowW(wc.lpszClassName,
-                               L"《黄埔江上又一人》· 校园浮生录 — GUI 完整版 v1.2.6",
+                               L"《黄埔江上又一人》· 校园浮生录 — 校园经营版 v1.3.0",
                                WS_OVERLAPPEDWINDOW,
                                CW_USEDEFAULT, CW_USEDEFAULT,
                                wr.right - wr.left, wr.bottom - wr.top,
@@ -2881,8 +3039,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
         ReleaseDC(g_hwnd, winDc);
         createFonts();
 
-        audio::init(); // 程序化生成 + BGM 循环启动
-        app.loadGuiConfig(); // R6：恢复静音/音量/K 线偏好
+        scenes.load(fs::path(dataDir) / "scenes", ui::kW, ui::kH);
+        app.loadGuiConfig();
+        audio::init(fs::path(dataDir) / "music");
 
         ShowWindow(g_hwnd, nShow);
         UpdateWindow(g_hwnd);
@@ -2896,8 +3055,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
             if (app.quit_) break;
         }
         audio::shutdown();
-        DeleteObject(g_memBmp);
         DeleteDC(g_memDC);
+        DeleteObject(g_memBmp);
         DeleteObject(g_fS);
         DeleteObject(g_fM);
         DeleteObject(g_fL);

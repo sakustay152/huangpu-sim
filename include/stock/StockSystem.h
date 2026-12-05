@@ -35,6 +35,14 @@ struct StockBar {
     double v = 0; // 成交量（股）
 };
 
+// A quote has no side effects. The GUI and execution path share share-count and fee rounding.
+struct StockBuyQuote {
+    int shares = 0, value = 0, commission = 0, cash = 0, loan = 0;
+    bool tooLarge = false;
+};
+struct StockSaleQuote {
+    long long commission = 0, stamp = 0, proceeds = 0;
+};
 class StockSystem : public ISaveable {
 public:
     StockSystem(const ConfigManager& cfg, Random& rng);
@@ -49,6 +57,11 @@ public:
     void applyExternalShock(GameContext& ctx, double mult);
 
     // ---- 玩家操作（不耗行动点，耗体力） ----
+    StockBuyQuote quoteBuy(int yuan) const;
+    StockSaleQuote quoteSale(int shares, double price) const;
+    int maxBuyBudget(int cash) const;
+    long long weeklyInterest(long long debt) const;
+    double principal() const { return principal_; }
     TradeResult buy(GameContext& ctx, int yuan); // 投入 yuan 现金按当前杠杆买入
     TradeResult sellAll(GameContext& ctx);       // 清仓
     TradeResult setLeverage(int lev);            // 空仓时切换杠杆

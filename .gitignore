@@ -9,6 +9,7 @@ build/
 
 # ---- runtime saves ----
 saves/
+selftest-saves/
 
 # ---- local tools & secrets (never commit) ----
 tools/mingit/
