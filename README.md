@@ -56,6 +56,7 @@ CMake 会生成 4 个目标：`huangpu_sim` / `huangpu_simulate` / `huangpu_test
 - **构建**：`gui_test/build.bat`（自包含）或该目录 `CMakeLists.txt`
 - **教程**：`gui_test/教程.md`
 - **方案设计**：`gui_test/方案设计.md`
+- **交付说明（文件位置 / VS / 推送）**：`docs/组员E交付说明-图形界面.md`
 - **截图**：`gui_test/截图/01-标题页.png`
 
 > 旧的 `gui/main_gui.cpp`（一屏仪表盘样例）已按课程要求删除；`dist/gui-demo-win64/` 保留作历史参考。
