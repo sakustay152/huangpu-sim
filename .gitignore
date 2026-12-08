@@ -1,11 +1,20 @@
 # ---- build artifacts ----
 build/
+build-vs/
 *.obj
 *.lib
 *.exe
 *.pdb
 *.ilk
 *.rsp
+
+# ---- local IDE / dependency folders ----
+.vs/
+SFML-3.1.0/
+
+# ---- old generated Word (current version: gui_test/改动说明-正式版.docx) ----
+gui_test/改动说明.docx
+~$*.docx
 
 # ---- runtime saves ----
 saves/

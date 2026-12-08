@@ -15,37 +15,53 @@ build.bat
 
 :: 2. 运行（产物都在 build\ 下）
 cd build
-huangpu_gui.exe        REM 图形版游戏本体（SFML，推荐从这里开始）
 huangpu_sim.exe        REM 控制台垂直切片（保留做回归测试）
 huangpu_simulate.exe   REM headless 模拟器（不开窗口直接跑批）
 huangpu_tests.exe      REM 规则测试（111 项断言）
 ```
 
-> `build.bat` 会自动找 `D:\cpp_project\SFML-3.1.0`；机器上没有 SFML 时会跳过 `huangpu_gui.exe`，其余目标照常构建。
+> 图形界面已整合进根 CMake（`huangpu_gui` 目标），源码在 `gui_test/`；
+> 也可以继续用 `gui_test\build.bat` 单独构建。根 `build.bat` 只负责控制台/模拟器/测试。
 
-也可以用 CMake（组员用 IDE / 其它机器时）：
-
-```bat
-cmake -S . -B build -A x64
-cmake --build build --config Release
-```
-
-CMake 会同时生成 4 个目标；**图形版 `huangpu_gui` 是默认启动项**（Visual Studio 里按 F5 直接开窗口），控制台版 `huangpu_sim` 仍保留用于回归测试。若 SFML 不在默认路径：
+## Visual Studio 构建（推荐，含图形界面）
 
 ```bat
-cmake -S . -B build -A x64 -DSFML_ROOT="D:/你的路径/SFML-3.1.0"
+build-vs.bat
+start build-vs\HuangpuSim.sln
 ```
 
-## 图形界面（SFML 3.1，组员 E）
+`build-vs.bat` 用 CMake 生成 Visual Studio 2022 解决方案并编译 Release；
+打开 `build-vs\HuangpuSim.sln` 后，`huangpu_gui` 排在第一位；如未自动选中，右键“设为启动项目”，按 F5 运行。
+`build-vs/` 是本机生成物，不提交到 git。
 
-游戏逻辑层与界面层完全分离，`gui/` 用 SFML 3.1 重写界面，**逻辑代码零改动**。
+也可以用 CMake 手动生成：
 
-- **直接可玩**：`dist/gui-demo-win64/huangpu_gui.exe`（Windows x64，双击运行，已附带 SFML DLL 与 `data/`，见该目录 `运行说明.txt`）
-- **源码构建**：`gui/`（`main_gui.cpp` + `CMakeLists.txt`，构建方法见 `gui/README.md`；仓库根 CMake 也已内置这个目标）
-- **教程**：`docs/SFML图形界面教程.md`（从最小窗口到完整可玩界面的 14 节教程 + 排错手册）
-- **代码导读**：`docs/代码导读-给C++新手.md`（逐文件导读、调用链追踪、改动速查）
+```bat
+cmake -S . -B build-vs -G "Visual Studio 17 2022" -A x64
+cmake --build build-vs --config Release
+```
 
-![GUI 演示](dist/gui-demo-win64/screenshot.png)
+CMake 会生成 4 个目标：`huangpu_sim` / `huangpu_simulate` / `huangpu_tests` / `huangpu_gui`。
+
+## 图形界面（SFML 3.1，最简图形化控制台）
+
+游戏逻辑层与界面层完全分离。当前交付在 `gui_test/`：
+
+- **保留原框架**：控制台的操作方式、11 个分级页面、事件/周报/结局流程都不变；
+- **只多一个窗口**：SFML 把同样的文字页面画进 1280×720 窗口；
+- **默认状态**：启动停在标题页，`seed=20260901`、`data/` 数值、窗口参数都不改；
+- **鼠标点击（额外入口）**：现有菜单/选项/槽位/炒股按钮可点，等价于输入原命令；市场页买卖仍用 `b`/`s` 键盘命令，画面文字不变。
+
+- **源码**：`gui_test/main.cpp`（单文件）
+- **构建**：`gui_test/build.bat`（自包含）或该目录 `CMakeLists.txt`
+- **教程**：`gui_test/教程.md`
+- **方案设计**：`gui_test/方案设计.md`
+- **截图**：`gui_test/截图/01-标题页.png`
+
+> 旧的 `gui/main_gui.cpp`（一屏仪表盘样例）已按课程要求删除；`dist/gui-demo-win64/` 保留作历史参考。
+> 旧的 `docs/SFML图形界面教程.md` 对应那个样例，阅读时请以新教程为准。
+
+![最简 SFML 图形界面](gui_test/截图/01-标题页.png)
 
 ## 模拟器（报告"结果分析"的数据来源）
 
@@ -103,6 +119,7 @@ HuangpuSim/
   third_party/nlohmann/    ← 内置 JSON 单头（离线可编译）
   docs/                    ← 组长交付说明 / 架构说明 / 存档格式 / 模拟数据
   build/                   ← 构建产物（demo_input.txt 为脚本化回归输入）
+  gui_test/    ← 最简 SFML 图形化控制台（独立构建 + 中文教程 + 截图）
 ```
 
 ## 版本（两个可玩的发行版）
