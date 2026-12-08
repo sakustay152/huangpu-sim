@@ -205,10 +205,13 @@ private:
     float drawParagraph(const std::string& text, float x, float y, float maxWidth,
                         sf::Color color, unsigned size, float lineHeight);
     void drawRule(float y);
+    void drawBackground();
     void screenshot();
 
     sf::RenderWindow window_;
     sf::Font font_;
+    sf::Texture backgroundTexture_;
+    bool hasBackground_ = false;
     ConfigManager config_;
     Random rng_;
     EventBus bus_;
@@ -1103,6 +1106,17 @@ GuiApp::GuiApp(const std::string& dataDir, const std::string& saveDir, std::uint
         }
     }
     if (!loaded) throw std::runtime_error("找不到中文字体（试过 simhei.ttf / msyh.ttc / Deng.ttf）");
+
+    // 背景校徽：从 exe 旁边的 assets/ 或项目里的 gui_test/assets/ 找
+    const char* logos[] = {"assets/shu_logo.png", "gui_test/assets/shu_logo.png",
+                           "../gui_test/assets/shu_logo.png", "../../gui_test/assets/shu_logo.png"};
+    for (const char* path : logos) {
+        if (backgroundTexture_.loadFromFile(path)) {
+            backgroundTexture_.setSmooth(true);
+            hasBackground_ = true;
+            break;
+        }
+    }
     window_.setFramerateLimit(60);
 }
 
@@ -1348,12 +1362,29 @@ void GuiApp::queueWeeklyReport() {
 }
 
 // ---------------- 绘制 ----------------
+void GuiApp::drawBackground() {
+    if (!hasBackground_) return;
+    const sf::Vector2u size = backgroundTexture_.getSize();
+    if (size.x == 0 || size.y == 0) return;
+
+    // 等比缩放、居中，作为低透明度背景水印
+    const float scale = std::min(1280.f / static_cast<float>(size.x),
+                                 720.f / static_cast<float>(size.y)) * 0.92f;
+    sf::Sprite logo(backgroundTexture_);
+    logo.setScale({scale, scale});
+    logo.setPosition({(1280.f - static_cast<float>(size.x) * scale) * 0.5f,
+                      (720.f - static_cast<float>(size.y) * scale) * 0.5f});
+    logo.setColor(sf::Color(255, 255, 255, 120));
+    window_.draw(logo);
+}
+
 void GuiApp::drawPage(const std::string& title,
                       const std::vector<Line>& body,
                       const std::string& hint,
                       unsigned fontSize,
                       float lineHeight) {
     window_.clear(kBg);
+    drawBackground();
     clickLines_.clear();
 
     // 顶部标题栏

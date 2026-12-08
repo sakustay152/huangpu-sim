@@ -57,8 +57,9 @@ if errorlevel 1 (
 )
 del /q main.obj 2>nul
 
-echo [4/4] Copying data\ and SFML DLLs ...
+echo [4/4] Copying data\, assets\ and SFML DLLs ...
 xcopy /E /I /Y "%GAME_DIR%\data" build\data >nul
+xcopy /E /I /Y assets build\assets >nul
 copy /y "%SFML_ROOT%\bin\sfml-graphics-3.dll" build\ >nul
 copy /y "%SFML_ROOT%\bin\sfml-window-3.dll" build\ >nul
 copy /y "%SFML_ROOT%\bin\sfml-system-3.dll" build\ >nul

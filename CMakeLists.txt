@@ -66,6 +66,8 @@ if (HUANGPU_BUILD_GUI)
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                     ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:huangpu_gui>/data
             COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    ${CMAKE_CURRENT_SOURCE_DIR}/gui_test/assets $<TARGET_FILE_DIR:huangpu_gui>/assets
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
                     "${HUANGPU_SFML_ROOT}/bin" $<TARGET_FILE_DIR:huangpu_gui>)
         set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT huangpu_gui)
         message(STATUS "已启用 SFML 图形界面目标：huangpu_gui（默认启动项）")

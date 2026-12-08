@@ -71,6 +71,7 @@ D:\cpp_project\protect_s\gui_test\main.cpp
 | 方案设计 | `D:\cpp_project\protect_s\gui_test\方案设计.md` |
 | 正式 Word（改动说明） | `D:\cpp_project\protect_s\gui_test\改动说明-正式版.docx` |
 | 操作卡 | `D:\cpp_project\protect_s\gui_test\运行说明.txt` |
+| SHU 校徽背景素材 | `D:\cpp_project\protect_s\gui_test\assets\shu_logo.png` |
 | 12 张运行截图 | `D:\cpp_project\protect_s\gui_test\截图\` |
 | 本文 | `D:\cpp_project\protect_s\docs\组员E交付说明-图形界面.md` |
 
@@ -119,6 +120,9 @@ D:\cpp_project\protect_s\
 │  ├─ 方案设计.md
 │  ├─ 改动说明-正式版.docx
 │  ├─ 运行说明.txt
+│  ├─ assets\
+│  │  ├─ shu_logo.png         ← SHU 校徽背景（透明 PNG）
+│  │  └─ README.txt           ← 素材来源说明
 │  ├─ 截图\
 │  └─ build\                   ← 单目录构建产物（git 忽略）
 ├─ docs\

@@ -33,9 +33,11 @@ target_include_directories(huangpu_core PUBLIC ${GAME_DIR}/include ${GAME_DIR}/t
 add_executable(huangpu_gui_min main.cpp)
 target_link_libraries(huangpu_gui_min PRIVATE huangpu_core SFML::Graphics)
 
-# 把 data/ 和 SFML DLL 拷到 exe 旁边，构建完直接能跑
+# 把 data/、assets/ 和 SFML DLL 拷到 exe 旁边，构建完直接能跑
 add_custom_command(TARGET huangpu_gui_min POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${GAME_DIR}/data $<TARGET_FILE_DIR:huangpu_gui_min>/data
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:huangpu_gui_min>/assets
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${SFML_ROOT}/bin" $<TARGET_FILE_DIR:huangpu_gui_min>)
