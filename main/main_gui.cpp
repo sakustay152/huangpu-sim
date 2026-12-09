@@ -1155,6 +1155,7 @@ static GuiApp* g_app = nullptr;
 static SceneTextures scenes;
 static void drawBackdrop(Canvas& cv) {
     const std::string id = g_app->ctx ? g_app->ctx->locationId : "westgate";
+    if (g_app->sc == SC_TITLE && scenes.draw(cv.dc, "title", ui::kW, ui::kH)) return;
     if (!scenes.draw(cv.dc,id,ui::kW,ui::kH))
         cv.fill(RECT{0,0,ui::kW,ui::kH},kPal[C_BG]);
 }

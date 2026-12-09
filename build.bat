@@ -4,6 +4,7 @@ REM One-click build (MSVC direct, no CMake needed)
 REM Output in build\: huangpu_sim.exe / huangpu_simulate.exe / huangpu_tests.exe / huangpu_gui.exe
 REM ============================================================
 setlocal
+cd /d "%~dp0"
 REM Auto-detect MSVC across team machines (first hit wins)
 set "VSDIR="
 for %%p in ("D:\visual studio\produce" "D:\VisualStudio\Community_2026" "C:\Program Files\Microsoft Visual Studio\2022\Community") do (
@@ -54,6 +55,9 @@ if errorlevel 1 goto :fail
 del /q main_gui.obj 2>nul
 
 echo.
+xcopy /E /I /Y data build\data >nul
+if errorlevel 1 goto :fail
+
 echo Build OK. Run:
 echo   cd build  then  huangpu_gui.exe       (GUI edition: window UI + audio)
 echo   cd build  then  huangpu_sim.exe        (game demo)

@@ -13,8 +13,9 @@
 :: 1. 构建（无需 CMake / vcpkg，MSVC 直编，third_party 已内置 nlohmann/json）
 build.bat
 
-:: 2. 运行（三个产物都在 build\ 下）
+:: 2. 运行（产物在 build\ 下）
 cd build
+huangpu_gui.exe        REM Win32 正式版，含场景、音乐和下单试算
 huangpu_sim.exe        REM 游戏本體（控制台垂直切片）
 huangpu_simulate.exe   REM headless 模拟器（不开窗口直接跑批）
 huangpu_tests.exe      REM 规则测试（151 项断言）
@@ -26,6 +27,20 @@ huangpu_tests.exe      REM 规则测试（151 项断言）
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
+
+## 组员 E 的 SFML 界面
+
+Windows 正式版默认生成 `huangpu_gui.exe`。它保留场景、音乐和交易确认，标题页使用组员 E 提供的上海大学校徽。组员 E 的 SFML 界面是可选构建目标，两套界面都链接 `huangpu_core`。
+
+用 CMake 3.21+ 和 Windows x64 的 SFML 3.1 开发包构建可选界面。
+
+```bat
+build-vs.bat -DHUANGPU_BUILD_SFML_GUI=ON -DSFML_DIR="D:/SFML-3.1.0/lib/cmake/SFML"
+cd build-vs\sfml\Release
+huangpu_gui_sfml.exe
+```
+
+SFML 的鼠标和键盘入口进入同一个页面命令处理函数。它使用独立的 `sfml-saves/`，构建时复制当前 `data/`。两个界面共用 `data/branding/shu_logo.png`。详细操作参见 [SFML 界面说明](gui_test/README.md)。
 
 ## 模拟器（报告"结果分析"的数据来源）
 

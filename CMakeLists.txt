@@ -14,7 +14,6 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 # 收集源码
 file(GLOB_RECURSE LIB_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
-list(FILTER LIB_SOURCES EXCLUDE_REGEX ".*/main/.*")
 
 # 公共库（游戏规则层：core/economy/player/events/story/time/ui/save/simulate）
 add_library(huangpu_core STATIC ${LIB_SOURCES})
@@ -45,7 +44,34 @@ add_custom_command(TARGET huangpu_sim POST_BUILD
 if (WIN32)
     add_executable(huangpu_gui WIN32 main/main_gui.cpp)
     target_link_libraries(huangpu_gui PRIVATE huangpu_core user32 gdi32 gdiplus winmm)
+    set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT huangpu_gui)
     add_custom_command(TARGET huangpu_gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:huangpu_gui>/data)
+endif()
+
+# 组员 E 的 SFML 界面复用规则库，在独立目录生成。
+option(HUANGPU_BUILD_SFML_GUI "Build the optional SFML 3.1 interface" OFF)
+if (HUANGPU_BUILD_SFML_GUI)
+    if (NOT WIN32)
+        message(FATAL_ERROR "The SFML interface currently requires Windows fonts.")
+    endif()
+    find_package(SFML 3.1 CONFIG REQUIRED COMPONENTS Graphics)
+    add_executable(huangpu_gui_sfml gui_test/main.cpp)
+    target_link_libraries(huangpu_gui_sfml PRIVATE huangpu_core SFML::Graphics)
+    set_target_properties(huangpu_gui_sfml PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/sfml"
+        VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:huangpu_gui_sfml>")
+    add_custom_command(TARGET huangpu_gui_sfml POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:huangpu_gui_sfml>/data"
+        VERBATIM)
+    if (NOT SFML_STATIC_LIBRARIES AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+        add_custom_command(TARGET huangpu_gui_sfml POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    $<TARGET_RUNTIME_DLLS:huangpu_gui_sfml> "$<TARGET_FILE_DIR:huangpu_gui_sfml>"
+            COMMAND_EXPAND_LISTS VERBATIM)
+    elseif (NOT SFML_STATIC_LIBRARIES)
+        message(FATAL_ERROR "Use CMake 3.21+ to package the SFML runtime DLLs.")
+    endif()
 endif()
