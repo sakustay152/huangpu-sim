@@ -76,6 +76,8 @@ public:
     // ---- 成就检测（v2） ----
     // 遍历未解锁成就，条件全过 → 置 flag；返回本次新解锁的成就名（供反馈）
     std::vector<std::string> checkAchievements();
+    int unlockedAchievementCount() const;
+    bool redeemAchievementCode(const std::string& code);
 
 private:
     void wireSubscriptions(); // EventBus 订阅（Observer 模式的接线处）

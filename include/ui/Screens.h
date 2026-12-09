@@ -170,6 +170,8 @@ public:
 protected:
     void draw() override;
     void handleInput(const std::string& in) override;
+private:
+    std::string codeFeedback_;
 };
 
 class HelpScreen : public ConsoleScreen {

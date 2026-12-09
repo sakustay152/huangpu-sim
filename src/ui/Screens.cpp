@@ -90,7 +90,7 @@ void CampusScreen::draw() {
     if (loc && !loc->npcId.empty() && c->config.npc(loc->npcId))
         social = "[5]社交(" + c->config.npc(loc->npcId)->name + ")";
     line("[1]移动  [2]市场  [3]打工  [4]学习  " + social + "  [6]睡觉  [x]炒股");
-    line("[7]背包  [8]快进到周日结算  [9]存档  [0]读档  [h]帮助  [q]回标题");
+    line("[7]背包  [8]快进到周日结算  [9]存档  [0]读档  [a]成就  [h]帮助  [q]回标题");
 }
 
 void CampusScreen::handleInput(const std::string& in) {
@@ -846,13 +846,8 @@ void EndingScreen::handleInput(const std::string& in) {
 void AchievementsScreen::draw() {
     GameContext* c = game_.ctx();
     if (!c) return;
-    header("成就（已解锁 " +
-           std::to_string(c->config.achievements().size() - [&] {
-               int n = 0;
-               for (const auto& a : c->config.achievements())
-                   if (!c->flags->has("ach_" + a.id)) ++n;
-               return n;
-           }()) + "/" + std::to_string(c->config.achievements().size()) + "）");
+    header("成就（已解锁 " + std::to_string(c->unlockedAchievementCount()) + "/" +
+           std::to_string(c->config.achievements().size()) + "）");
     // 展示规则：已解锁 → 名字 + 描述 + 获取条件；未解锁 → 只显示名字
     for (const auto& a : c->config.achievements()) {
         bool got = c->flags->has("ach_" + a.id);
@@ -864,12 +859,18 @@ void AchievementsScreen::draw() {
         }
     }
     rule();
-    line("[任意键] 返回");
+    if (!codeFeedback_.empty()) line(codeFeedback_);
+    line("输入暗码并回车。输入 q 或直接按回车返回。");
 }
 
 void AchievementsScreen::handleInput(const std::string& in) {
-    (void)in;
-    game_.screens().pop();
+    const std::string command = strutil::trim(in);
+    if (command.empty() || strutil::toLower(command) == "q") {
+        game_.screens().pop();
+        return;
+    }
+    if (auto* c = game_.ctx())
+        codeFeedback_ = c->redeemAchievementCode(command) ? "全部成就已解锁，可通过存档保留。" : "暗码不正确。";
 }
 
 // ================= 帮助 =================

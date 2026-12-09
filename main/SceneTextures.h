@@ -2,6 +2,7 @@
 #include <gdiplus.h>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #pragma comment(lib, "gdiplus.lib")
 
@@ -12,6 +13,10 @@ public:
         Gdiplus::GdiplusStartupInput options;
         if (Gdiplus::GdiplusStartup(&token_, &options, nullptr) != Gdiplus::Ok) return;
         source_ = CreateCompatibleDC(nullptr);
+        const auto logoPath = directory.parent_path() / "branding" / "shu_logo.png";
+        auto logo = std::make_unique<Gdiplus::Bitmap>(logoPath.c_str());
+        if (logo->GetLastStatus() == Gdiplus::Ok && logo->GetWidth() && logo->GetHeight())
+            logo_ = std::move(logo);
         for (const auto* id : {"dorm","canteen","store","library","westgate","club"}) {
             auto path = directory / (std::string(id) + ".png");
             Gdiplus::Bitmap image(path.c_str());
@@ -39,7 +44,21 @@ public:
         SelectObject(source_,old);
         return ok;
     }
+    void drawLogo(HDC dc, int right, int top) const {
+        if (!logo_) return;
+        constexpr float height = 62.0f;
+        const float width = height * logo_->GetWidth() / logo_->GetHeight();
+        const Gdiplus::RectF bounds(right - width, float(top), width, height);
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBilinear);
+        Gdiplus::SolidBrush backing(Gdiplus::Color(190, 221, 228, 237));
+        g.FillEllipse(&backing, bounds.X - 6, bounds.Y - 4, bounds.Width + 12, bounds.Height + 8);
+        g.DrawImage(logo_.get(), bounds);
+    }
+
     ~SceneTextures() {
+        logo_.reset();
         if (source_) DeleteDC(source_);
         for (const auto& frame : frames_) DeleteObject(frame.second);
         if (token_) Gdiplus::GdiplusShutdown(token_);
@@ -47,5 +66,6 @@ public:
 private:
     ULONG_PTR token_=0;
     HDC source_=nullptr;
+    std::unique_ptr<Gdiplus::Bitmap> logo_;
     std::map<std::string,HBITMAP> frames_;
 };
