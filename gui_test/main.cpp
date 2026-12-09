@@ -176,6 +176,7 @@ public:
     bool saveGame(int slot, std::string& err);
     void performAction(std::unique_ptr<ICommand> cmd);
     void checkBankruptcy();
+    void checkAchievements();
     void finishAction(const ActionOutcome& out);
     void finishWeekNow();
     void requestEndWeek();
@@ -501,6 +502,7 @@ protected:
         TradeResult r = isBuy ? c->trade->buy(*c, goodsId, qty) : c->trade->sell(*c, goodsId, qty);
         feedback_ = r.msg;
         ActionOutcome out;
+        out.result.ok = r.ok;
         out.weekAdvanced = c->handleFaintAndAdvance(feedback_);
         app_.finishAction(out);
     }
@@ -752,6 +754,7 @@ private:
         if (!c) return;
         TradeResult r = c->stock->buy(*c, yuan);
         feedback_ = r.ok ? r.msg : "买入失败：" + r.msg;
+        if (r.ok) app_.checkAchievements();
         app_.checkBankruptcy();
     }
 
@@ -760,6 +763,7 @@ private:
         if (!c) return;
         TradeResult r = c->stock->sellAll(*c);
         feedback_ = r.msg;
+        if (r.ok) app_.checkAchievements();
         app_.checkBankruptcy();
     }
 
@@ -980,6 +984,68 @@ private:
     std::vector<std::pair<std::string, int>> options_;
 };
 
+// ---------------- 成就 ----------------
+class AchievementsScreen : public GuiScreen {
+public:
+    using GuiScreen::GuiScreen;
+    const char* id() const override { return "achievements"; }
+
+protected:
+    std::vector<std::pair<std::string, std::string>> clickItems() const override {
+        return {{"[p]", "p"}, {"[n]", "n"}, {"[q]", "q"}};
+    }
+    std::string title() const override {
+        const auto& c = *app_.ctx();
+        return "成就 · 已解锁 " + std::to_string(c.unlockedAchievementCount()) +
+               "/" + std::to_string(c.config.achievements().size());
+    }
+    std::vector<Line> body() const override {
+        const auto& c = *app_.ctx();
+        const auto& achievements = c.config.achievements();
+        std::vector<Line> out;
+        out.push_back(L("第 " + std::to_string(page_ + 1) + "/" +
+                        std::to_string(pageCount()) + " 页", kDim));
+        const std::size_t first = page_ * kPageSize;
+        const std::size_t last = std::min(first + kPageSize, achievements.size());
+        for (std::size_t i = first; i < last; ++i) {
+            const auto& a = achievements[i];
+            const bool unlocked = c.flags->has("ach_" + a.id);
+            out.push_back(L((unlocked ? "已解锁  " : "未解锁  ") + a.name, unlocked ? kAccent : kDim));
+            if (unlocked) {
+                out.push_back(L(a.desc));
+                out.push_back(L("获取条件：" + a.hint, kDim));
+            }
+            out.push_back(R());
+        }
+        std::string nav;
+        if (page_ > 0) nav += "[p] 上一页  ";
+        if (page_ + 1 < pageCount()) nav += "[n] 下一页  ";
+        out.push_back(L(nav + "[q] 返回"));
+        if (!feedback_.empty()) out.push_back(L(feedback_, kCyan));
+        return out;
+    }
+    std::string hint() const override { return "输入暗码并按回车，也可使用 p / n 翻页"; }
+    void handleInput(const std::string& input) override {
+        const std::string cmd = strutil::toLower(strutil::trim(input));
+        if (cmd == "q" || cmd.empty()) app_.screens().pop();
+        else if (cmd == "p") { if (page_) --page_; }
+        else if (cmd == "n") { if (page_ + 1 < pageCount()) ++page_; }
+        else if (app_.ctx()->redeemAchievementCode(cmd)) {
+            page_ = 0;
+            feedback_ = "全部成就已解锁，可通过存档保留。";
+        } else feedback_ = "暗码不正确。";
+    }
+
+private:
+    std::size_t pageCount() const {
+        const auto count = app_.ctx()->config.achievements().size();
+        return std::max<std::size_t>(1, (count + kPageSize - 1) / kPageSize);
+    }
+    static constexpr std::size_t kPageSize = 3;
+    std::size_t page_ = 0;
+    std::string feedback_;
+};
+
 // ---------------- 校园（主界面） ----------------
 class CampusScreen : public GuiScreen {
 public:
@@ -991,7 +1057,7 @@ protected:
         return {{"[1]", "1"}, {"[2]", "2"}, {"[3]", "3"}, {"[4]", "4"},
                 {"[5]", "5"}, {"[6]", "6"}, {"[x]", "x"},
                 {"[7]", "7"}, {"[8]", "8"}, {"[9]", "9"}, {"[0]", "0"},
-                {"[h]", "h"}, {"[q]", "q"}};
+                {"[a]", "a"}, {"[h]", "h"}, {"[q]", "q"}};
     }
     std::string title() const override {
         GameContext* c = app_.ctx();
@@ -1027,11 +1093,11 @@ protected:
         if (loc && !loc->npcId.empty() && c->config.npc(loc->npcId))
             social = "[5]社交(" + c->config.npc(loc->npcId)->name + ")";
         out.push_back(L("[1]移动  [2]市场  [3]打工  [4]学习  " + social + "  [6]睡觉  [x]炒股"));
-        out.push_back(L("[7]背包  [8]快进到周日  [9]存档  [0]读档  [h]帮助  [q]回标题"));
+        out.push_back(L("[7]背包  [8]快进到周日  [9]存档  [0]读档  [a]成就  [h]帮助  [q]回标题"));
         return out;
     }
 
-    std::string hint() const override { return "输入 1-9 / x / h / q 后按 Enter"; }
+    std::string hint() const override { return "输入 1-9 / x / a / h / q 后按 Enter"; }
 
     void handleInput(const std::string& in) override {
         std::string cmd = strutil::toLower(in);
@@ -1046,6 +1112,7 @@ protected:
         else if (cmd == "9") app_.screens().push(std::make_unique<SaveLoadScreen>(app_, true));
         else if (cmd == "0") app_.screens().push(std::make_unique<SaveLoadScreen>(app_, false));
         else if (cmd == "x") app_.screens().push(std::make_unique<StockScreen>(app_));
+        else if (cmd == "a") app_.screens().push(std::make_unique<AchievementsScreen>(app_));
         else if (cmd == "h") app_.screens().push(std::make_unique<HelpScreen>(app_));
         else if (cmd == "q") app_.backToTitle();
     }
@@ -1335,8 +1402,14 @@ void GuiApp::performAction(std::unique_ptr<ICommand> cmd) {
 
 void GuiApp::finishAction(const ActionOutcome& out) {
     if (out.event) queueEventDialog(out.event);
+    if (out.result.ok) checkAchievements();
     checkBankruptcy();
     if (out.weekAdvanced) requestEndWeek();
+}
+
+void GuiApp::checkAchievements() {
+    for (const auto& name : ctx_->checkAchievements())
+        ctx_->lastFeedback += "\n成就解锁：" + name;
 }
 
 void GuiApp::checkBankruptcy() {

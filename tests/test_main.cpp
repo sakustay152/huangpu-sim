@@ -756,6 +756,21 @@ int main(int argc, char** argv) {
                 check(newly.size() == 1, "现金达标 → 解锁 1 个成就");
                 check(a1.flags->has("ach_first_gold"), "成就 flag 已写入");
                 check(a1.checkAchievements().empty(), "同一次达不重复解锁");
+                const auto before = a1.toJson();
+                check(!a1.redeemAchievementCode("SHUALLX") && a1.toJson() == before, "错误暗码不改变当前对局");
+                check(a1.redeemAchievementCode("  ShuAll  ") &&
+                      a1.unlockedAchievementCount() == static_cast<int>(cfg.achievements().size()) &&
+                      a1.checkAchievements().empty(), "暗码解锁配置中的全部成就");
+                auto unlocked = a1.toJson();
+                check(a1.redeemAchievementCode("SHUALL") && a1.toJson() == unlocked,
+                      "成就暗码可以重复输入，结果一致");
+                auto unchanged = unlocked;
+                unchanged["flags"] = before["flags"];
+                check(unchanged == before, "暗码仅写入成就标记");
+                GameContext restored(cfg, rng, bus);
+                restored.loadFromJson(unlocked);
+                check(restored.unlockedAchievementCount() == a1.unlockedAchievementCount(),
+                      "成就暗码的解锁状态随存档保留");
             }
 
             // 19.7 存档槽 3→5：槽 5 可存可读，槽位列表完整

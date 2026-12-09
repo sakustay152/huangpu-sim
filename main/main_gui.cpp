@@ -582,7 +582,8 @@ enum BtnCode {
     B_C_HELP, B_C_TITLE, B_C_MUTE, B_C_LOG,
     B_TRAVEL_LOC, // arg=地点下标
     B_MK_BUY1, B_MK_BUY10, B_MK_MAX, B_MK_SELL, // arg=商品行
-    B_BACK,
+    B_BACK, B_SCROLL,
+    B_ACH_CODE, B_ACH_REDEEM, B_ACH_CANCEL,
     B_SO_OPT, B_SO_GIFT, // arg=选项下标
     B_ST_B1, B_ST_B10, B_ST_BALL, B_ST_SELL, B_ST_LEV, B_ST_LEARN, B_ST_CAFF, B_ST_BARS,
     B_ST_PERCENT, B_ST_SCENARIO, B_ST_FOCUS,
@@ -680,7 +681,11 @@ public:
             TextOutW(dc, x + (w - sz.cx) / 2, y + h - 23, subW.c_str(),
                      static_cast<int>(subW.size()));
         }
-        if (btns) btns->push_back(b);
+        if (btns) {
+            RECT clip{};
+            if (GetClipBox(dc, &clip) != ERROR && IntersectRect(&b.rc, &b.rc, &clip))
+                btns->push_back(b);
+        }
     }
     // 中文按显示宽度折行
     std::vector<std::wstring> wrap(const std::wstring& s, int maxW, HFONT f) const {
@@ -730,6 +735,14 @@ public:
 
     Screen sc = SC_TITLE;
     bool saveMode_ = false;
+    int scrollOffset_ = 0;
+    int scrollLimit_ = 0;
+    int scrollPage_ = 0;
+    bool achievementCodeActive_ = false;
+    std::string achievementCode_;
+    std::string achievementFeedback_;
+
+    void resetScroll() { scrollOffset_ = scrollLimit_ = scrollPage_ = 0; }
     int chartBars_ = 32; // 可见 K 线根数
     // R14：自定义金额输入
     int scenario_ = 0; // hypothetical change in percent for a single order
@@ -921,6 +934,7 @@ public:
         if (!c || endingActive()) return;
         ending_ = EndingJudge::judge(*c);
         endingPage_ = 0;
+        resetScroll();
         audio::play("faint");
     }
 
@@ -946,6 +960,7 @@ public:
         WeekSettlement settle(*c);
         rep_ = settle.run();
         repActive_ = true;
+        resetScroll();
         audio::play("settle");
         std::string err;
         saveGame(SaveManager::kAutoSlot, err); // 每周日自动存档
@@ -961,6 +976,7 @@ public:
         if (evCur_ || !ctx) return;
         if (!evQueue_.empty()) {
             evCur_ = evQueue_.front();
+            resetScroll();
             evQueue_.pop_front();
             evResolved_ = false;
             evResult_.clear();
@@ -969,6 +985,7 @@ public:
     }
 
     void closeEvent() {
+        resetScroll();
         evCur_ = nullptr;
         popNextEvent();
     }
@@ -1358,23 +1375,81 @@ static void drawCampus(Canvas& cv) {
             kPal[ui::C_DIM], cv.fS);
 }
 
+template <class Draw>
+static void drawScrollable(Canvas& cv, const RECT& area, int contentHeight, Draw draw) {
+    GuiApp& app = *g_app;
+    const int height = area.bottom - area.top;
+    app.scrollPage_ = std::max(1, height - 32);
+    app.scrollLimit_ = std::max(0, contentHeight - height);
+    app.scrollOffset_ = std::clamp(app.scrollOffset_, 0, app.scrollLimit_);
+    const int state = SaveDC(cv.dc);
+    if (!state) return;
+    IntersectClipRect(cv.dc, area.left, area.top, area.right, area.bottom);
+    draw(area.top - app.scrollOffset_);
+    RestoreDC(cv.dc, state);
+}
+
+static std::vector<std::wstring> wrapLines(Canvas& cv, const std::vector<std::string>& source,
+                                           int width, HFONT font) {
+    std::vector<std::wstring> lines;
+    for (const auto& item : source) {
+        const auto wrapped = cv.wrap(toW(item), width, font);
+        lines.insert(lines.end(), wrapped.begin(), wrapped.end());
+    }
+    return lines;
+}
+
+static void drawScrollText(Canvas& cv, const RECT& area, const std::vector<std::wstring>& lines,
+                           HFONT font, COLORREF color, int lineHeight) {
+    drawScrollable(cv, area, static_cast<int>(lines.size()) * lineHeight, [&](int y) {
+        for (const auto& line : lines) {
+            cv.text(area.left, y, line, color, font);
+            y += lineHeight;
+        }
+    });
+}
+
+static void drawScrollButtons(Canvas& cv, int right, int y) {
+    const GuiApp& app = *g_app;
+    if (!app.scrollLimit_) return;
+    cv.button(right - 200, y, 94, 40, "向上翻阅", B_SCROLL, -1, app.scrollOffset_ > 0);
+    cv.button(right - 94, y, 94, 40, "向下翻阅", B_SCROLL, 1, app.scrollOffset_ < app.scrollLimit_);
+}
+
+static void drawListFooter(Canvas& cv, bool canEnterCode = false) {
+    cv.panel(RECT{28, 636, ui::kW - 28, ui::kH - 8});
+    cv.button(40, 648, 160, 40, "返回 (ESC)", B_BACK);
+    if (canEnterCode) cv.button(212, 648, 160, 40, "输入暗码 (F8)", B_ACH_CODE);
+    drawScrollButtons(cv, ui::kW - 40, 648);
+}
+
+static void scrollContent(int delta) {
+    GuiApp& app = *g_app;
+    const int offset = std::clamp(app.scrollOffset_ + delta, 0, app.scrollLimit_);
+    if (offset == app.scrollOffset_) return;
+    app.scrollOffset_ = offset;
+    invalidate();
+}
+
 static void drawTravel(Canvas& cv) {
     GameContext* c = g_app->ctx.get();
     drawTopBar(cv);
     cv.textN(28, 84, "去哪儿？（移动耗 " + std::to_string(c->config.balance().moveStamina) +
              " 点体力 · " + std::to_string(c->config.balance().moveHours) + " 小时；雨天额外耗体力）",
              kPal[ui::C_TITLE], cv.fL);
-    int y = 136;
-    int i = 0;
-    for (const auto& l : c->config.locations()) {
-        bool here = l.id == c->locationId;
-        std::string label = (here ? "→ " : "  ") + l.name + "  " + l.desc;
-        cv.button(28, y, 944, 46, label, here ? B_NONE : B_TRAVEL_LOC, i, !here,
-                  ui::C_BTN);
-        y += 54;
-        ++i;
-    }
-    cv.button(28, y + 6, 160, 40, "返回 (ESC)", B_BACK);
+    const auto& locations = c->config.locations();
+    drawScrollable(cv, RECT{28, 136, 972, 624}, static_cast<int>(locations.size()) * 54, [&](int y) {
+        int i = 0;
+        for (const auto& l : locations) {
+            bool here = l.id == c->locationId;
+            std::string label = (here ? "→ " : "  ") + l.name + "  " + l.desc;
+            cv.button(28, y, 944, 46, label, here ? B_NONE : B_TRAVEL_LOC, i, !here,
+                      ui::C_BTN);
+            y += 54;
+            ++i;
+        }
+    });
+    drawListFooter(cv);
 }
 
 static void drawMarket(Canvas& cv) {
@@ -1403,58 +1478,59 @@ static void drawMarket(Canvas& cv) {
     cv.text(x + 380, y, L"限购余", kPal[ui::C_DIM], cv.fS);
     cv.text(x + 460, y, L"趋势", kPal[ui::C_DIM], cv.fS);
     cv.text(x + 510, y, L"备注", kPal[ui::C_DIM], cv.fS);
-    y += 24;
-    auto listings = c->market->listAt(c->locationId);
-    int row = 0;
-    for (const auto& li : listings) {
-        RECT rowBg{32, y, ui::kW - 32, y + 34};
-        cv.fill(rowBg, row % 2 ? RGB(24, 28, 38) : RGB(28, 32, 44));
-        bool special = c->market->isSpecial(c->locationId, li.goods->id);
-        if (special) cv.fill(rowBg, RGB(60, 50, 26));
-        cv.textN(x + 4, y + 8, li.goods->name, kPal[ui::C_TEXT], cv.fM);
-        if (li.canBuy)
-            cv.textN(x + 130, y + 8, std::to_string(li.buyPrice), kPal[ui::C_GREEN], cv.fM);
-        else
-            cv.text(x + 130, y + 8, L"—", kPal[ui::C_DIM], cv.fM);
-        cv.textN(x + 220, y + 8, std::to_string(li.sellPrice), kPal[ui::C_YELLOW], cv.fM);
-        const Inventory::Item* item = c->player->inventory().find(li.goods->id);
-        const int held = item ? item->qty : 0;
-        if (held > 0 && item) {
-            // R1：持有 + 浮动盈亏（按本地卖价 - 加权均价）
-            const double raw = (static_cast<double>(li.sellPrice) - item->avgCost) * held;
-            const long long diff = static_cast<long long>(raw >= 0 ? raw + 0.5 : raw - 0.5);
-            const std::string heldStr = std::to_string(held) + "(" + (diff >= 0 ? "+" : "") +
-                                        std::to_string(diff) + ")";
-            cv.textN(x + 310, y + 8, heldStr,
-                     diff >= 0 ? kPal[ui::C_GREEN] : kPal[ui::C_RED], cv.fM);
-        } else {
-            cv.text(x + 310, y + 8, L"0", kPal[ui::C_DIM], cv.fM);
+    const auto listings = c->market->listAt(c->locationId);
+    const int tableBottom = 560;
+    drawScrollable(cv, RECT{32, y + 24, 968, tableBottom}, static_cast<int>(listings.size()) * 34, [&](int y) {
+        int row = 0;
+        for (const auto& li : listings) {
+            RECT rowBg{32, y, ui::kW - 32, y + 34};
+            cv.fill(rowBg, row % 2 ? RGB(24, 28, 38) : RGB(28, 32, 44));
+            bool special = c->market->isSpecial(c->locationId, li.goods->id);
+            if (special) cv.fill(rowBg, RGB(60, 50, 26));
+            cv.textN(x + 4, y + 8, li.goods->name, kPal[ui::C_TEXT], cv.fM);
+            if (li.canBuy)
+                cv.textN(x + 130, y + 8, std::to_string(li.buyPrice), kPal[ui::C_GREEN], cv.fM);
+            else
+                cv.text(x + 130, y + 8, L"—", kPal[ui::C_DIM], cv.fM);
+            cv.textN(x + 220, y + 8, std::to_string(li.sellPrice), kPal[ui::C_YELLOW], cv.fM);
+            const Inventory::Item* item = c->player->inventory().find(li.goods->id);
+            const int held = item ? item->qty : 0;
+            if (held > 0 && item) {
+                // R1：持有 + 浮动盈亏（按本地卖价 - 加权均价）
+                const double raw = (static_cast<double>(li.sellPrice) - item->avgCost) * held;
+                const long long diff = static_cast<long long>(raw >= 0 ? raw + 0.5 : raw - 0.5);
+                const std::string heldStr = std::to_string(held) + "(" + (diff >= 0 ? "+" : "") +
+                                            std::to_string(diff) + ")";
+                cv.textN(x + 310, y + 8, heldStr,
+                         diff >= 0 ? kPal[ui::C_GREEN] : kPal[ui::C_RED], cv.fM);
+            } else {
+                cv.text(x + 310, y + 8, L"0", kPal[ui::C_DIM], cv.fM);
+            }
+            if (li.canBuy)
+                cv.textN(x + 380, y + 8, std::to_string(li.quotaLeft), kPal[ui::C_TEXT], cv.fM);
+            else
+                cv.text(x + 380, y + 8, L"—", kPal[ui::C_DIM], cv.fM);
+            std::string arrow = c->market->trendArrow(c->locationId, li.goods->id);
+            bool up = arrow.size() >= 3 && static_cast<unsigned char>(arrow[2]) == 0xB2;
+            cv.textN(x + 460, y + 8, arrow.empty() ? "─" : arrow,
+                     up ? kPal[ui::C_UP] : (arrow.empty() ? kPal[ui::C_DIM] : kPal[ui::C_DOWN]), cv.fM);
+            std::string note;
+            if (special) note = "★特惠";
+            else if (!li.canBuy) note = "只卖不买";
+            else if (li.quotaLeft <= 0) note = "今日限购完";
+            cv.textN(x + 510, y + 8, note, special ? kPal[ui::C_GOLD] : kPal[ui::C_DIM], cv.fS);
+            // 操作按钮
+            bool canBuy = li.canBuy && li.quotaLeft > 0;
+            cv.button(x + 600, y + 4, 60, 26, "买1", B_MK_BUY1, row, canBuy);
+            cv.button(x + 666, y + 4, 60, 26, "买10", B_MK_BUY10, row, canBuy);
+            cv.button(x + 732, y + 4, 66, 26, "买max", B_MK_MAX, row, canBuy);
+            cv.button(x + 804, y + 4, 66, 26, "卖max", B_MK_SELL, row, true);
+            y += 34;
+            ++row;
         }
-        if (li.canBuy)
-            cv.textN(x + 380, y + 8, std::to_string(li.quotaLeft), kPal[ui::C_TEXT], cv.fM);
-        else
-            cv.text(x + 380, y + 8, L"—", kPal[ui::C_DIM], cv.fM);
-        std::string arrow = c->market->trendArrow(c->locationId, li.goods->id);
-        bool up = arrow.size() >= 3 && static_cast<unsigned char>(arrow[2]) == 0xB2;
-        cv.textN(x + 460, y + 8, arrow.empty() ? "─" : arrow,
-                 up ? kPal[ui::C_UP] : (arrow.empty() ? kPal[ui::C_DIM] : kPal[ui::C_DOWN]), cv.fM);
-        std::string note;
-        if (special) note = "★特惠";
-        else if (!li.canBuy) note = "只卖不买";
-        else if (li.quotaLeft <= 0) note = "今日限购完";
-        cv.textN(x + 510, y + 8, note, special ? kPal[ui::C_GOLD] : kPal[ui::C_DIM], cv.fS);
-        // 操作按钮
-        bool canBuy = li.canBuy && li.quotaLeft > 0;
-        cv.button(x + 600, y + 4, 60, 26, "买1", B_MK_BUY1, row, canBuy);
-        cv.button(x + 666, y + 4, 60, 26, "买10", B_MK_BUY10, row, canBuy);
-        cv.button(x + 732, y + 4, 66, 26, "买max", B_MK_MAX, row, canBuy);
-        cv.button(x + 804, y + 4, 66, 26, "卖max", B_MK_SELL, row, true);
-        y += 34;
-        ++row;
-    }
-    y += 12;
-    drawFeedback(cv, 32, y, ui::kW - 80, app.mkFeedback_, 3);
-    cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
+    });
+    drawFeedback(cv, 32, tableBottom + 10, ui::kW - 80, app.mkFeedback_, 3);
+    drawListFooter(cv);
 }
 
 static void drawInventory(Canvas& cv) {
@@ -1472,28 +1548,30 @@ static void drawInventory(Canvas& cv) {
         cv.text(280, y, L"均价", kPal[ui::C_DIM], cv.fS);
         cv.text(380, y, L"本地卖价", kPal[ui::C_DIM], cv.fS);
         cv.text(500, y, L"浮动盈亏", kPal[ui::C_DIM], cv.fS);
-        y += 26;
-        int row = 0;
-        for (const auto& item : c->player->inventory().items()) {
-            const GoodsDef* g = c->config.goods(item.goodsId);
-            if (!g) continue;
-            RECT rowBg{32, y, ui::kW - 32, y + 32};
-            cv.fill(rowBg, row % 2 ? RGB(24, 28, 38) : RGB(28, 32, 44));
-            cv.textN(40, y + 6, g->name, kPal[ui::C_TEXT], cv.fM);
-            cv.textN(180, y + 6, "x" + std::to_string(item.qty), kPal[ui::C_TEXT], cv.fM);
-            cv.textN(280, y + 6, std::to_string(static_cast<int>(item.avgCost)),
-                     kPal[ui::C_TEXT], cv.fM);
-            int sellHere = c->market->sellPrice(c->locationId, item.goodsId);
-            cv.textN(380, y + 6, std::to_string(sellHere), kPal[ui::C_YELLOW], cv.fM);
-            long long diff = static_cast<long long>(sellHere) * item.qty -
-                             static_cast<long long>(item.avgCost) * item.qty;
-            cv.textN(500, y + 6, (diff >= 0 ? "+" : "") + std::to_string(diff),
-                     diff >= 0 ? kPal[ui::C_GREEN] : kPal[ui::C_RED], cv.fM);
-            y += 32;
-            ++row;
-        }
+        const auto& items = c->player->inventory().items();
+        drawScrollable(cv, RECT{32, y + 26, 968, 624}, static_cast<int>(items.size()) * 32, [&](int y) {
+            int row = 0;
+            for (const auto& item : items) {
+                const GoodsDef* g = c->config.goods(item.goodsId);
+                if (!g) continue;
+                RECT rowBg{32, y, ui::kW - 32, y + 32};
+                cv.fill(rowBg, row % 2 ? RGB(24, 28, 38) : RGB(28, 32, 44));
+                cv.textN(40, y + 6, g->name, kPal[ui::C_TEXT], cv.fM);
+                cv.textN(180, y + 6, "x" + std::to_string(item.qty), kPal[ui::C_TEXT], cv.fM);
+                cv.textN(280, y + 6, std::to_string(static_cast<int>(item.avgCost)),
+                         kPal[ui::C_TEXT], cv.fM);
+                int sellHere = c->market->sellPrice(c->locationId, item.goodsId);
+                cv.textN(380, y + 6, std::to_string(sellHere), kPal[ui::C_YELLOW], cv.fM);
+                long long diff = static_cast<long long>(sellHere) * item.qty -
+                                 static_cast<long long>(item.avgCost) * item.qty;
+                cv.textN(500, y + 6, (diff >= 0 ? "+" : "") + std::to_string(diff),
+                         diff >= 0 ? kPal[ui::C_GREEN] : kPal[ui::C_RED], cv.fM);
+                y += 32;
+                ++row;
+            }
+        });
     }
-    cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
+    drawListFooter(cv);
 }
 
 static void drawSocial(Canvas& cv) {
@@ -1875,40 +1953,73 @@ static void drawSaveload(Canvas& cv) {
 }
 
 static void drawAchievements(Canvas& cv) {
-    // 展示规则：已解锁 → 名字 + 描述 + 获取条件；未解锁 → 只显示名字
     GuiApp& app = *g_app;
-    GameContext* c = app.ctx.get();
+    const auto& c = *app.ctx;
+    const auto& achievements = c.config.achievements();
+    const int got = c.unlockedAchievementCount();
     drawTopBar(cv);
-    int got = 0;
-    for (const auto& a : c->config.achievements())
-        if (c->flags->has("ach_" + a.id)) ++got;
     cv.textN(28, 84, "成就 · 已解锁 " + std::to_string(got) + "/" +
-             std::to_string(c->config.achievements().size()),
-             kPal[ui::C_TITLE], cv.fL);
-    // R8：解锁进度条
-    const double achRatio = c->config.achievements().empty()
-                                ? 0.0
-                                : static_cast<double>(got) / c->config.achievements().size();
-    cv.bar(28, 118, 260, 12, achRatio, kPal[ui::C_GOLD]);
-    cv.textN(300, 112, "解锁进度 " + std::to_string(static_cast<int>(achRatio * 100 + 0.5)) + "%",
-             kPal[ui::C_DIM], cv.fS);
-    cv.textN(28, 138, "已解锁的成就展示描述与获取条件；未解锁的成就只能看到名字 —— 自己去探索吧。",
-             kPal[ui::C_DIM], cv.fS);
-    int y = 170;
-    for (const auto& a : c->config.achievements()) {
-        const bool unlocked = c->flags->has("ach_" + a.id);
-        RECT rowBg{28, y, ui::kW - 28, y + (unlocked ? 88 : 52)};
-        cv.panel(rowBg);
-        if (unlocked) {
-            cv.textN(44, y + 12, "✔ " + a.name, kPal[ui::C_GOLD], cv.fL);
-            cv.textN(60, y + 46, a.desc, kPal[ui::C_TEXT], cv.fM);
-            cv.textN(60, y + 68, "获取条件：" + a.hint, kPal[ui::C_DIM], cv.fS);
-        } else {
-            cv.textN(44, y + 14, "？ " + a.name + "（？？？？？）", kPal[ui::C_DIM], cv.fM);
+             std::to_string(achievements.size()), kPal[C_TITLE], cv.fL);
+    const double ratio = achievements.empty() ? 0.0 : static_cast<double>(got) / achievements.size();
+    cv.bar(28, 118, 260, 12, ratio, kPal[C_GOLD]);
+    const std::string status = app.achievementCodeActive_ || app.achievementFeedback_.empty()
+        ? "解锁后可以查看描述和获取条件。"
+        : app.achievementFeedback_;
+    cv.textN(28, 140, status, kPal[C_DIM], cv.fS);
+
+    struct Card {
+        const AchievementDef* def;
+        bool unlocked;
+        int height;
+        std::vector<std::wstring> desc, hint;
+    };
+    std::vector<Card> cards;
+    int contentHeight = 0;
+    for (const auto& a : achievements) {
+        Card card{&a, c.flags->has("ach_" + a.id), 52, {}, {}};
+        if (card.unlocked) {
+            card.desc = cv.wrap(toW(a.desc), ui::kW - 112, cv.fM);
+            card.hint = cv.wrap(toW("获取条件：" + a.hint), ui::kW - 112, cv.fS);
+            card.height = 56 + static_cast<int>(card.desc.size()) * 22 +
+                          static_cast<int>(card.hint.size()) * 18;
         }
-        y += unlocked ? 98 : 62;
+        contentHeight += card.height + 8;
+        cards.push_back(std::move(card));
     }
-    cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
+    drawScrollable(cv, RECT{28, 170, ui::kW - 28, 624}, contentHeight, [&](int y) {
+        for (const auto& card : cards) {
+            cv.panel(RECT{28, y, ui::kW - 28, y + card.height});
+            if (card.unlocked) {
+                cv.textN(44, y + 10, "✔ " + card.def->name, kPal[C_GOLD], cv.fL);
+                int textY = y + 40;
+                for (const auto& line : card.desc) {
+                    cv.text(60, textY, line, kPal[C_TEXT], cv.fM);
+                    textY += 22;
+                }
+                for (const auto& line : card.hint) {
+                    cv.text(60, textY, line, kPal[C_DIM], cv.fS);
+                    textY += 18;
+                }
+            } else {
+                cv.textN(44, y + 14, "？ " + card.def->name, kPal[C_DIM], cv.fM);
+            }
+            y += card.height + 8;
+        }
+    });
+    drawListFooter(cv, true);
+}
+
+static void drawAchievementCode(Canvas& cv) {
+    const GuiApp& app = *g_app;
+    cv.btns->clear();
+    cv.panel(RECT{210, 225, 790, 466});
+    cv.textN(234, 246, "输入成就暗码", kPal[C_TITLE], cv.fL);
+    cv.panel(RECT{234, 294, 766, 343});
+    cv.textN(250, 306, app.achievementCode_.empty() ? "输入暗码…" : app.achievementCode_, kPal[C_TEXT], cv.fM);
+    const std::string hint = app.achievementFeedback_.empty() ? "回车兑换，Esc 取消。" : app.achievementFeedback_;
+    cv.textN(234, 354, hint, kPal[C_DIM], cv.fM);
+    cv.button(234, 400, 234, 42, "兑换", B_ACH_REDEEM);
+    cv.button(532, 400, 234, 42, "取消", B_ACH_CANCEL);
 }
 
 static void drawLog(Canvas& cv) {
@@ -1916,29 +2027,23 @@ static void drawLog(Canvas& cv) {
     GuiApp& app = *g_app;
     if (app.ctx) drawTopBar(cv);
     cv.textN(28, 84, "消息日志（最近 30 条，最新在上）", kPal[ui::C_TITLE], cv.fL);
-    int y = 126;
-    if (app.msgLog_.empty()) {
-        cv.text(40, y, L"（还没有行动记录）", kPal[ui::C_DIM], cv.fM);
-    } else {
+    std::vector<std::string> messages(app.msgLog_.rbegin(), app.msgLog_.rend());
+    if (messages.empty()) messages.emplace_back("还没有行动记录。");
+    constexpr int rowHeight = 24;
+    const auto lines = wrapLines(cv, messages, ui::kW - 100, cv.fM);
+    drawScrollable(cv, RECT{28, 126, ui::kW - 28, 582}, static_cast<int>(lines.size()) * rowHeight, [&](int y) {
         int n = 0;
-        for (auto it = app.msgLog_.rbegin(); it != app.msgLog_.rend() && n < 18; ++it, ++n) {
-            RECT rowBg{28, y, ui::kW - 28, y + 26};
-            cv.fill(rowBg, n % 2 ? RGB(24, 28, 38) : RGB(28, 32, 44));
-            int ln = 0;
-            for (auto& w : cv.wrap(toW(*it), ui::kW - 100, cv.fM)) {
-                if (ln >= 1) break;
-                cv.text(40, y + 5, w, n == 0 ? kPal[ui::C_CYAN] : kPal[ui::C_TEXT], cv.fM);
-                ++ln;
-            }
-            y += 26;
+        for (const auto& line : lines) {
+            cv.fill(RECT{28, y, ui::kW - 28, y + rowHeight}, n % 2 ? RGB(24, 28, 38) : RGB(28, 32, 44));
+            cv.text(40, y + 2, line, kPal[n == 0 ? C_CYAN : C_TEXT], cv.fM);
+            y += rowHeight;
+            ++n;
         }
-    }
+    });
     // R11：统计页脚 —— 收入构成 + 成就数
     if (g_app->ctx) {
         GameContext* c = g_app->ctx.get();
-        int achGot = 0;
-        for (const auto& a : c->config.achievements())
-            if (c->flags->has("ach_" + a.id)) ++achGot;
+        const int achGot = c->unlockedAchievementCount();
         const int yStats = ui::kH - 108;
         RECT box{28, yStats, ui::kW - 28, yStats + 48};
         cv.fill(box, RGB(22, 26, 36));
@@ -1955,13 +2060,13 @@ static void drawLog(Canvas& cv) {
                      std::to_string(c->config.achievements().size()),
                  kPal[ui::C_TEXT], cv.fS);
     }
-    cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
+    drawListFooter(cv);
 }
 
 static void drawHelp(Canvas& cv) {
     if (g_app->ctx) drawTopBar(cv); // 标题页玩法说明时没有对局，跳过 HUD
     cv.textN(28, 84, "玩法说明", kPal[ui::C_TITLE], cv.fL);
-    const char* lines[] = {
+    const std::vector<std::string> lines{
         "· 一学期 16 个教学周 + 第 17、18 周考试周（共 18 周）；每天 8:00 起床，24 小时制。",
         "· 行动按 小时+体力 计费（按钮下有标注）：移动 1h、学习/社交/学股市 2h、打工 8h。",
         "· 24:00 后仍不睡，熬过凌晨 2 点会昏迷 —— 送校医院扣钱并降低体力上限！",
@@ -1973,16 +2078,13 @@ static void drawHelp(Canvas& cv) {
         "· 炒股：涨跌停 ±10%、成交量柱、MA5/10/20 均线、熔断冷静期、盘前跳空快讯、周分红。",
         "· 佣金 0.08% 双边收取，印花税 0.1% 仅卖出收取，两项各最低 ¥5。",
         "· 2 倍杠杆周息 3%，5 倍周息 8%。净值降至本金的 60% 或 35% 时分级提示。",
-        "· 成就 9 个：达标自动弹提示；已解锁显示描述与条件，未解锁只见名字。",
+        "· 成就达标时自动解锁。可在图鉴查看获取条件，使用鼠标滚轮或翻阅按钮浏览。",
         "· 消息日志：校园右下按钮或 F2/L 键，含学期收入统计页脚。",
         "· 炒股页可选择现金仓位，试算 ±5% 的短线盈亏。按 9 输入本金，回车提交。",
     };
-    int y = 130;
-    for (const char* l : lines) {
-        cv.textN(40, y, l, kPal[ui::C_TEXT], cv.fM);
-        y += 30;
-    }
-    cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
+    drawScrollText(cv, RECT{40, 130, ui::kW - 40, 624},
+                   wrapLines(cv, lines, ui::kW - 80, cv.fM), cv.fM, kPal[C_TEXT], 30);
+    drawListFooter(cv);
 }
 
 static void drawEvent(Canvas& cv) {
@@ -1991,29 +2093,27 @@ static void drawEvent(Canvas& cv) {
     if (!ev) return;
     RECT dlg{120, 100, ui::kW - 120, ui::kH - 100};
     drawBackdrop(cv);
-    g_btns.clear(); // 模态层：下层按钮不再响应点击
     cv.panel(dlg);
     cv.textN(dlg.left + 24, dlg.top + 18, "【" + ev->name + "】", kPal[ui::C_GOLD], cv.fL);
-    int y = dlg.top + 62;
-    for (const auto& w : cv.wrap(toW(ev->text), dlg.right - dlg.left - 48, cv.fM)) {
-        cv.text(dlg.left + 24, y, w, kPal[ui::C_TEXT], cv.fM);
-        y += 24;
+    constexpr int lineHeight = 24;
+    const int bodyTop = dlg.top + 62;
+    const int reserved = app.evResolved_ ? 60 : 54 * static_cast<int>(ev->choices.size());
+    const int bottomLimit = dlg.bottom - 64 - reserved;
+    const auto lines = cv.wrap(toW(app.evResolved_ ? app.evResult_ : ev->text),
+                               dlg.right - dlg.left - 48, cv.fM);
+    const int bodyBottom = std::min(bodyTop + static_cast<int>(lines.size()) * lineHeight, bottomLimit);
+    drawScrollText(cv, RECT{dlg.left + 24, bodyTop, dlg.right - 24, bodyBottom},
+                   lines, cv.fM, kPal[app.evResolved_ ? C_YELLOW : C_TEXT], lineHeight);
+    drawScrollButtons(cv, dlg.right - 24, dlg.bottom - 52);
+    int y = bodyBottom + 14;
+    if (app.evResolved_) {
+        cv.button(dlg.left + 24, y, 200, 44, "继续", B_EV_OK);
+        return;
     }
-    y += 14;
-    if (!app.evResolved_) {
-        int i = 0;
-        for (const auto& choice : ev->choices) {
-            cv.button(dlg.left + 24, y, dlg.right - dlg.left - 48, 44,
-                      std::to_string(i + 1) + ". " + choice.text, B_EV_CHOICE, i);
-            y += 54;
-            ++i;
-        }
-    } else {
-        for (const auto& w : cv.wrap(toW(app.evResult_), dlg.right - dlg.left - 48, cv.fM)) {
-            cv.text(dlg.left + 24, y, w, kPal[ui::C_YELLOW], cv.fM);
-            y += 24;
-        }
-        cv.button(dlg.left + 24, y + 12, 200, 44, "继续", B_EV_OK);
+    for (std::size_t i = 0; i < ev->choices.size(); ++i) {
+        cv.button(dlg.left + 24, y, dlg.right - dlg.left - 48, 44,
+                  std::to_string(i + 1) + ". " + ev->choices[i].text, B_EV_CHOICE, static_cast<int>(i));
+        y += 54;
     }
 }
 
@@ -2021,24 +2121,19 @@ static void drawReport(Canvas& cv) {
     GuiApp& app = *g_app;
     RECT dlg{150, 90, ui::kW - 150, ui::kH - 90};
     drawBackdrop(cv);
-    g_btns.clear(); // 模态层：下层按钮不再响应点击
     cv.panel(dlg);
     cv.textN(dlg.left + 24, dlg.top + 16, "周日结算 · 第 " + std::to_string(app.rep_.week) + " 周结束",
              kPal[ui::C_TITLE], cv.fL);
-    int y = dlg.top + 58;
-    for (const auto& l : app.rep_.lines) {
-        for (const auto& w : cv.wrap(toW("· " + l), dlg.right - dlg.left - 48, cv.fM)) {
-            cv.text(dlg.left + 24, y, w, kPal[ui::C_TEXT], cv.fM);
-            y += 22;
-        }
-    }
-    y += 8;
-    std::string delta = "现金：" + fmtMoney(app.rep_.moneyBefore) + " → " +
-                        fmtMoney(app.rep_.moneyAfter);
-    cv.textN(dlg.left + 24, y, delta,
-             app.rep_.moneyAfter >= app.rep_.moneyBefore ? kPal[ui::C_GREEN] : kPal[ui::C_RED],
-             cv.fL);
-    cv.button(dlg.left + 24, y + 40, 240, 46, "进入新的一周", B_REP_OK);
+    const int yCash = dlg.bottom - 108;
+    drawScrollText(cv, RECT{dlg.left + 24, dlg.top + 58, dlg.right - 24, yCash - 10},
+                   wrapLines(cv, app.rep_.lines, dlg.right - dlg.left - 48, cv.fM),
+                   cv.fM, kPal[C_TEXT], 24);
+    const std::string delta = "现金：" + fmtMoney(app.rep_.moneyBefore) + " → " +
+                              fmtMoney(app.rep_.moneyAfter);
+    cv.textN(dlg.left + 24, yCash, delta,
+             app.rep_.moneyAfter >= app.rep_.moneyBefore ? kPal[C_GREEN] : kPal[C_RED], cv.fL);
+    cv.button(dlg.left + 24, dlg.bottom - 58, 240, 46, "进入新的一周", B_REP_OK);
+    drawScrollButtons(cv, dlg.right - 24, dlg.bottom - 55);
 }
 
 static void drawEnding(Canvas& cv) {
@@ -2047,7 +2142,6 @@ static void drawEnding(Canvas& cv) {
     const EndingDef* e = app.ending_;
     RECT dlg{110, 70, ui::kW - 110, ui::kH - 70};
     drawBackdrop(cv);
-    g_btns.clear(); // 模态层：下层按钮不再响应点击
     cv.panel(dlg);
     if (app.endingPage_ == 1) {
         cv.textN(dlg.left + 24, dlg.top + 30, "重新开局？", kPal[ui::C_TITLE], cv.fXL);
@@ -2060,13 +2154,10 @@ static void drawEnding(Canvas& cv) {
         return;
     }
     cv.textN(dlg.left + 24, dlg.top + 18, "结局 · 《" + e->title + "》", kPal[ui::C_GOLD], cv.fXL);
-    int y = dlg.top + 70;
-    for (const auto& w : cv.wrap(toW(e->text), dlg.right - dlg.left - 48, cv.fM)) {
-        if (y > dlg.bottom - 190) break;
-        cv.text(dlg.left + 24, y, w, kPal[ui::C_TEXT], cv.fM);
-        y += 22;
-    }
-    y += 10;
+    const int y = dlg.bottom - 192;
+    drawScrollText(cv, RECT{dlg.left + 24, dlg.top + 70, dlg.right - 24, y - 12},
+                   cv.wrap(toW(e->text), dlg.right - dlg.left - 48, cv.fM),
+                   cv.fM, kPal[C_TEXT], 22);
     int portfolio = c->trade->estimatePortfolioValue(*c);
     std::string stat1 = "期末总资产：" + fmtMoney(c->player->wallet().get() + portfolio) +
                         "（目标 " + fmtMoney(c->config.balance().targetMoney) + "）";
@@ -2093,6 +2184,7 @@ static void drawEnding(Canvas& cv) {
                  "债务状况：欠债 ¥" + std::to_string(-c->player->wallet().get()) + " —— 征信已破产",
                  kPal[ui::C_RED], cv.fM);
     cv.button(dlg.left + 24, dlg.bottom - 64, 240, 46, "继续", B_END_NEXT);
+    drawScrollButtons(cv, dlg.right - 24, dlg.bottom - 61);
 }
 
 // R13：确认弹窗（大额交易/删档/快进防误触）
@@ -2100,7 +2192,6 @@ static void drawConfirm(Canvas& cv) {
     GuiApp& app = *g_app;
     RECT dlg{220, 226, ui::kW - 220, ui::kH - 206};
     drawBackdrop(cv);
-    g_btns.clear(); // 模态层：下层按钮不再响应点击
     cv.panel(dlg);
     cv.textN(dlg.left + 24, dlg.top + 20, "请确认操作", kPal[ui::C_GOLD], cv.fL);
     int y = dlg.top + 68;
@@ -2117,6 +2208,12 @@ static void drawConfirm(Canvas& cv) {
 static void drawApp(Canvas& cv) {
     GuiApp& app = *g_app;
     g_btns.clear();
+    app.scrollLimit_ = app.scrollPage_ = 0;
+    if (app.endingActive()) { drawEnding(cv); return; }
+    if (app.repActive_) { drawReport(cv); return; }
+    if (app.evCur_) { drawEvent(cv); return; }
+    if (app.confirm_.active) { drawConfirm(cv); return; }
+
     drawBackdrop(cv);
     if (app.sc == SC_TITLE) {
         drawTitle(cv);
@@ -2137,16 +2234,14 @@ static void drawApp(Canvas& cv) {
     case SC_SOCIAL:   drawSocial(cv); break;
     case SC_STOCK:    drawStock(cv); break;
     case SC_SAVELOAD: drawSaveload(cv); break;
-    case SC_ACH:      drawAchievements(cv); break;
+    case SC_ACH:
+        drawAchievements(cv);
+        if (app.achievementCodeActive_) drawAchievementCode(cv);
+        break;
     case SC_HELP:     drawHelp(cv); break;
     case SC_LOG:      drawLog(cv); break;
     default:          drawCampus(cv); break;
     }
-    // 模态覆盖层（结局 > 周报 > 事件 > 确认弹窗）
-    if (app.endingActive()) drawEnding(cv);
-    else if (app.repActive_) drawReport(cv);
-    else if (app.evCur_) drawEvent(cv);
-    else if (app.confirm_.active) drawConfirm(cv);
 }
 
 // ============================================================
@@ -2155,6 +2250,7 @@ static void drawApp(Canvas& cv) {
 static void doBack() {
     GuiApp& app = *g_app;
     audio::play("open");
+    if (app.sc != SC_CAMPUS) app.resetScroll();
     if (app.sc == SC_STOCK) {
         app.inputActive_=false; app.inputStr_.clear(); // 退出炒股屏 → 回到当前地点主题
         if (app.ctx) audio::switchTrack(audio::trackForLocation(app.ctx->locationId));
@@ -2210,6 +2306,7 @@ static void onButton(int code, int arg) {
         invalidate();
         return;
     }
+    if (app.achievementCodeActive_ && code != B_ACH_REDEEM && code != B_ACH_CANCEL) return;
     if (app.sc == SC_STOCK && app.inputActive_ &&
         (code == B_ST_B1 || code == B_ST_B10 || code == B_ST_BALL || code == B_ST_SELL)) return;
     if (app.ctx && code == B_ST_BALL &&
@@ -2233,6 +2330,7 @@ static void onButton(int code, int arg) {
 static void onButtonDirect(int code, int arg) {
     GuiApp& app = *g_app;
     GameContext* c = app.ctx.get();
+    const Screen previousScreen = app.sc;
     switch (code) {
     case B_NONE:
         return;
@@ -2261,7 +2359,37 @@ static void onButtonDirect(int code, int arg) {
         audio::switchTrack("stock");
         audio::play("open");
         break;
-    case B_C_ACH:     app.sc = SC_ACH; audio::play("open"); break;
+    case B_C_ACH:
+        app.sc = SC_ACH;
+        app.achievementFeedback_.clear();
+        audio::play("open");
+        break;
+    case B_ACH_CODE:
+        app.achievementCodeActive_ = true;
+        app.achievementCode_.clear();
+        app.achievementFeedback_.clear();
+        break;
+    case B_ACH_REDEEM:
+        if (app.achievementCodeActive_) {
+            const bool accepted = c->redeemAchievementCode(app.achievementCode_);
+            app.achievementCode_.clear();
+            app.achievementFeedback_ = accepted ? "全部成就已解锁，可通过存档保留。" : "暗码不正确，请重试。";
+            app.achievementCodeActive_ = !accepted;
+            if (accepted) {
+                app.resetScroll();
+                app.pushMsg("已通过暗码解锁全部成就。");
+            }
+            audio::play(accepted ? "achieve" : "error");
+        }
+        break;
+    case B_ACH_CANCEL:
+        app.achievementCodeActive_ = false;
+        app.achievementCode_.clear();
+        app.achievementFeedback_.clear();
+        break;
+    case B_SCROLL:
+        scrollContent(arg * app.scrollPage_);
+        break;
     case B_C_HELP:    app.sc = SC_HELP; app.syncBgmToLocation(); audio::play("open"); break;
     case B_C_LOG:     app.sc = SC_LOG; app.syncBgmToLocation(); audio::play("open"); break;
     case B_C_TITLE:   app.backToTitle(); break;
@@ -2368,6 +2496,7 @@ static void onButtonDirect(int code, int arg) {
         if (app.evCur_ && !app.evResolved_) {
             app.evResult_ = Session::applyChoice(*app.ctx, *app.evCur_, arg);
             app.evResolved_ = true;
+            app.resetScroll();
             audio::play("click");
         }
         break;
@@ -2376,6 +2505,7 @@ static void onButtonDirect(int code, int arg) {
         break;
     // ---- 周报 ----
     case B_REP_OK:
+        app.resetScroll();
         app.repActive_ = false;
         if (app.endAfterRep_) {
             app.endAfterRep_ = false;
@@ -2384,6 +2514,7 @@ static void onButtonDirect(int code, int arg) {
         break;
     // ---- 结局 ----
     case B_END_NEXT:
+        app.resetScroll();
         app.endingPage_ = 1;
         break;
     case B_END_RESTART:
@@ -2395,6 +2526,7 @@ static void onButtonDirect(int code, int arg) {
     default:
         break;
     }
+    if (previousScreen != app.sc) app.resetScroll();
     invalidate();
 }
 
@@ -2446,6 +2578,23 @@ static void onKey(WPARAM vk, bool repeated) {
         if (repeated) return; // 确认需要一次新的按键，不能由长按触发。
         if (vk == VK_RETURN || vk == VK_SPACE) onButton(B_CONFIRM_OK, 0);
         else if (vk == VK_ESCAPE) onButton(B_CONFIRM_CANCEL, 0);
+        return;
+    }
+    if (app.achievementCodeActive_) {
+        if (vk == VK_ESCAPE && !repeated) onButton(B_ACH_CANCEL, 0);
+        else if (vk == VK_RETURN && !repeated) onButton(B_ACH_REDEEM, 0);
+        else if (vk == VK_BACK && !app.achievementCode_.empty()) app.achievementCode_.pop_back();
+        else if (!repeated && ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) &&
+                 app.achievementCode_.size() < 32) app.achievementCode_.push_back(static_cast<char>(vk));
+        invalidate();
+        return;
+    }
+    if (vk == VK_PRIOR || vk == VK_NEXT) {
+        scrollContent(vk == VK_PRIOR ? -app.scrollPage_ : app.scrollPage_);
+        return;
+    }
+    if (app.sc == SC_ACH && vk == VK_F8 && !repeated && !app.modalActive()) {
+        onButton(B_ACH_CODE, 0);
         return;
     }
     if (app.sc == SC_STOCK && app.inputActive_ && !app.modalActive()) {
@@ -2645,6 +2794,10 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         updateHover(p.x, p.y);
         return 0;
     }
+    case WM_MOUSEWHEEL:
+        if (g_app && !g_app->achievementCodeActive_)
+            scrollContent(-GET_WHEEL_DELTA_WPARAM(wp) * 72 / WHEEL_DELTA);
+        return 0;
     case WM_MOUSELEAVE:
         g_trackingMouse = false;
         updateHover(-1, -1);
@@ -2998,6 +3151,19 @@ static int runSelfTest() {
         onKey('X', false);
         sfCheck(app.stFeedback_ == GuiApp::kStockIntro && !app.msgLog_.empty(),
                 "重新进入股市时恢复操作提示，保留消息日志");
+        onKey(VK_ESCAPE, false);
+        onKey('A', false);
+        const auto savedBeforeCode = app.ctx->toJson();
+        onKey(VK_F8, false);
+        onKey('X', false);
+        onKey(VK_RETURN, false);
+        sfCheck(app.achievementCodeActive_ && app.ctx->toJson() == savedBeforeCode,
+                "暗码输入拒绝无效值并保留当前对局");
+        for (const char key : std::string("SHUALL")) onKey(key, false);
+        onKey(VK_RETURN, false);
+        sfCheck(!app.achievementCodeActive_ &&
+                app.ctx->unlockedAchievementCount() == static_cast<int>(app.cfg.achievements().size()),
+                "通过成就页暗码解锁全部成就");
         onButton(B_END_TITLE, 0);
         app.backToTitle();
         sfCheck(app.sc == SC_TITLE && !app.ctx, "回标题清空对局");

@@ -14,6 +14,7 @@
 #include "stock/StockSystem.h"
 #include "time/TimeSystem.h"
 #include "util/JsonUtil.h"
+#include "util/StringUtils.h"
 #include "core/ITimeListener.h"
 
 GameContext::GameContext(const ConfigManager& config, Random& rng, EventBus& bus)
@@ -94,6 +95,19 @@ std::vector<std::string> GameContext::checkAchievements() {
         }
     }
     return newly;
+}
+
+int GameContext::unlockedAchievementCount() const {
+    int count = 0;
+    for (const auto& a : config.achievements())
+        if (flags->has("ach_" + a.id)) ++count;
+    return count;
+}
+
+bool GameContext::redeemAchievementCode(const std::string& code) {
+    if (strutil::toLower(strutil::trim(code)) != "shuall") return false;
+    for (const auto& a : config.achievements()) flags->set("ach_" + a.id);
+    return true;
 }
 
 // Observer 接线：交易完成 → 玩家自动记账（订阅方只依赖事件，不依赖发布方）
