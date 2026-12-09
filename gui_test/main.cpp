@@ -207,13 +207,13 @@ private:
     float drawParagraph(const std::string& text, float x, float y, float maxWidth,
                         sf::Color color, unsigned size, float lineHeight);
     void drawRule(float y);
-    void drawBackground();
+    void drawLogo();
     void screenshot();
 
     sf::RenderWindow window_;
     sf::Font font_;
-    sf::Texture backgroundTexture_;
-    bool hasBackground_ = false;
+    sf::Texture logoTexture_;
+    bool hasLogo_ = false;
     ConfigManager config_;
     Random rng_;
     EventBus bus_;
@@ -1139,9 +1139,9 @@ GuiApp::GuiApp(const std::string& dataDir, const std::string& saveDir, std::uint
     if (!loaded) throw std::runtime_error("找不到中文字体（试过 simhei.ttf / msyh.ttc / Deng.ttf）");
 
     const auto logoPath = std::filesystem::path(dataDir) / "branding" / "shu_logo.png";
-    if (std::filesystem::exists(logoPath) && backgroundTexture_.loadFromFile(logoPath)) {
-        backgroundTexture_.setSmooth(true);
-        hasBackground_ = true;
+    if (std::filesystem::exists(logoPath) && logoTexture_.loadFromFile(logoPath)) {
+        logoTexture_.setSmooth(true);
+        hasLogo_ = true;
     }
     window_.setFramerateLimit(60);
 }
@@ -1405,19 +1405,23 @@ void GuiApp::queueWeeklyReport() {
 }
 
 // ---------------- 绘制 ----------------
-void GuiApp::drawBackground() {
-    if (!hasBackground_) return;
-    const sf::Vector2u size = backgroundTexture_.getSize();
+void GuiApp::drawLogo() {
+    if (!hasLogo_) return;
+    const sf::Vector2u size = logoTexture_.getSize();
     if (size.x == 0 || size.y == 0) return;
 
-    // 等比缩放、居中，作为低透明度背景水印
-    const float scale = std::min(1280.f / static_cast<float>(size.x),
-                                 720.f / static_cast<float>(size.y)) * 0.72f;
-    sf::Sprite logo(backgroundTexture_);
+    constexpr float height = 44.0f;
+    constexpr float centerX = 1237.0f;
+    const float scale = height / size.y;
+    const float width = size.x * scale;
+    sf::CircleShape backing(26.0f);
+    backing.setFillColor(sf::Color(221, 228, 237, 210));
+    backing.setPosition({centerX - 26.0f, 6.0f});
+    window_.draw(backing);
+
+    sf::Sprite logo(logoTexture_);
     logo.setScale({scale, scale});
-    logo.setPosition({(1280.f - static_cast<float>(size.x) * scale) * 0.5f,
-                      (720.f - static_cast<float>(size.y) * scale) * 0.5f});
-    logo.setColor(sf::Color(255, 255, 255, 120));
+    logo.setPosition({centerX - width / 2.0f, 10.0f});
     window_.draw(logo);
 }
 
@@ -1427,7 +1431,6 @@ void GuiApp::drawPage(const std::string& title,
                       unsigned fontSize,
                       float lineHeight) {
     window_.clear(kBg);
-    drawBackground();
     clickLines_.clear();
 
     // 顶部标题栏
@@ -1435,6 +1438,7 @@ void GuiApp::drawPage(const std::string& title,
     topBar.setPosition({0.f, 0.f});
     topBar.setFillColor(kBar);
     window_.draw(topBar);
+    drawLogo();
     drawText(title, 40.f, 18.f, 25, kAccent);
     sf::RectangleShape topLine({1280.f, 1.f});
     topLine.setPosition({0.f, 64.f});

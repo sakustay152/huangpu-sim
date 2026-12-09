@@ -1155,7 +1155,6 @@ static GuiApp* g_app = nullptr;
 static SceneTextures scenes;
 static void drawBackdrop(Canvas& cv) {
     const std::string id = g_app->ctx ? g_app->ctx->locationId : "westgate";
-    if (g_app->sc == SC_TITLE && scenes.draw(cv.dc, "title", ui::kW, ui::kH)) return;
     if (!scenes.draw(cv.dc,id,ui::kW,ui::kH))
         cv.fill(RECT{0,0,ui::kW,ui::kH},kPal[C_BG]);
 }
@@ -1231,6 +1230,7 @@ static void drawFeedback(Canvas& cv, int x, int y, int maxW, const std::string& 
 }
 
 static void drawTitle(Canvas& cv) {
+    scenes.drawLogo(cv.dc, ui::kW - 53, 46);
 
     // R8：装饰边框（金色外框 + 暗色内框）
     {

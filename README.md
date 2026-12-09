@@ -30,7 +30,7 @@ cmake --build build --config Release
 
 ## 组员 E 的 SFML 界面
 
-Windows 正式版默认生成 `huangpu_gui.exe`。它保留场景、音乐和交易确认，标题页使用组员 E 提供的上海大学校徽。组员 E 的 SFML 界面是可选构建目标，两套界面都链接 `huangpu_core`。
+Windows 正式版默认生成 `huangpu_gui.exe`。它保留场景、音乐和交易确认，标题页右上角展示组员 E 提供的上海大学校徽。组员 E 的 SFML 界面是可选构建目标，两套界面都链接 `huangpu_core`。
 
 用 CMake 3.21+ 和 Windows x64 的 SFML 3.1 开发包构建可选界面。
 
