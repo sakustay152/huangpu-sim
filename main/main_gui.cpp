@@ -758,7 +758,8 @@ public:
     std::string saveDir_; // R6：GUI 配置文件目录
     std::string slFeedback_;
     std::string soFeedback_;
-    std::string stFeedback_ = "选一档本金查看预计扣款。每次成交消耗体力，行动推进后刷新 K 线。";
+    static constexpr const char* kStockIntro = "选一档本金查看预计扣款。每次成交消耗体力，行动推进后刷新 K 线。";
+    std::string stFeedback_ = kStockIntro;
     // 社交
     struct SocialOpt { std::string text; int delta; };
     std::vector<SocialOpt> soOpts_;
@@ -826,7 +827,6 @@ public:
         endingPage_ = 0;
         sc = SC_CAMPUS;
         mkFeedback_ = "买低卖高，限购每日刷新。";
-        stFeedback_ = "选一档本金查看预计扣款。每次成交消耗体力，行动推进后刷新 K 线。";
         ctx->lastFeedback = "开学了。启动资金 ¥" + std::to_string(cfg.balance().startMoney) +
                             "，这学期不再向家里要钱。\n提示：移动 → 市场低买高卖；打工稳赚不赔；"
                             "24:00 前回宿舍睡觉（熬过凌晨 2 点会昏迷）；校园按钮下有耗时/体力标注。";
@@ -1024,8 +1024,8 @@ public:
         GameContext* c = ctx.get();
         if (!c) return false;
         TradeResult r = c->stock->buy(*c, yuan);
-        stFeedback_ = r.msg;
-        pushMsg(r.msg);
+        stFeedback_ = r.ok ? r.msg : "买入失败：" + r.msg;
+        pushMsg(stFeedback_);
         audio::play(r.ok ? (yuan >= 5000 ? "bigbuy" : "buy") : "error");
         if (r.ok) stockNoticeSfx();
         checkBankruptcy();
@@ -1777,7 +1777,9 @@ static void drawStock(Canvas& cv) {
     cv.textN(676,413,"下单试算",kPal[C_TITLE],cv.fL);
     const int amount = app.inputStr_.empty() && !app.inputActive_ ? 100 : std::atoi(app.inputStr_.c_str());
     const auto q=market.quoteBuy(amount);
-    cv.textN(676,451,"本笔本金 ¥"+std::to_string(amount)+"  ·  杠杆 ×"+std::to_string(market.leverage()),kPal[C_TEXT],cv.fM);
+    const std::string principal = app.inputActive_ && app.inputStr_.empty()
+        ? "待输入" : "¥" + std::to_string(amount);
+    cv.textN(676,451,"本笔本金 "+principal+"  ·  杠杆 ×"+std::to_string(market.leverage()),kPal[C_TEXT],cv.fM);
     for (int i=0;i<3;++i) {
         const int percent=std::array<int,3>{10,25,50}[i];
         cv.button(676+96*i,479,90,30,std::to_string(percent)+"%",B_ST_PERCENT,percent,cash>0);
@@ -1828,7 +1830,7 @@ static void drawStock(Canvas& cv) {
         const std::string shown = app.inputStr_.empty() && !app.inputActive_
                                       ? "点击输入自定义金额…"
                                       : "本金 ¥" + (app.inputStr_.empty() ? "_" : app.inputStr_) +
-                                            (app.inputActive_ ? "｜回车买入" : "");
+                                            (app.inputActive_ ? "｜输入数字，回车提交" : "");
         if (cv.btns) cv.btns->push_back({ib,L"",B_ST_FOCUS});
         cv.textN(bx + 12, by + 8, shown, kPal[ui::C_WHITE], cv.fM);
         cv.button(bx + 3 * (bw + gap), by, bw, bh,
@@ -2246,7 +2248,15 @@ static void onButtonDirect(int code, int arg) {
     case B_C_FINISH:  app.finishWeekNow(); break;
     case B_C_SAVE:    app.saveMode_ = true; app.slFeedback_.clear(); app.sc = SC_SAVELOAD; audio::play("open"); break;
     case B_C_LOAD:    app.saveMode_ = false; app.slFeedback_.clear(); app.sc = SC_SAVELOAD; audio::play("open"); break;
-    case B_C_STOCK:   app.inputActive_=false; app.inputStr_.clear(); app.scenario_=0; app.sc = SC_STOCK; audio::switchTrack("stock"); audio::play("open"); break;
+    case B_C_STOCK:
+        app.inputActive_ = false;
+        app.inputStr_.clear();
+        app.scenario_ = 0;
+        app.stFeedback_ = GuiApp::kStockIntro;
+        app.sc = SC_STOCK;
+        audio::switchTrack("stock");
+        audio::play("open");
+        break;
     case B_C_ACH:     app.sc = SC_ACH; audio::play("open"); break;
     case B_C_HELP:    app.sc = SC_HELP; app.syncBgmToLocation(); audio::play("open"); break;
     case B_C_LOG:     app.sc = SC_LOG; app.syncBgmToLocation(); audio::play("open"); break;
@@ -2399,16 +2409,6 @@ static void onClick(int px, int py) {
     }
 }
 
-// R14：WM_CHAR —— 金额输入模式只吃数字
-static void onChar(WPARAM ch) {
-    GuiApp& app = *g_app;
-    if (app.sc != SC_STOCK || !app.inputActive_ || app.modalActive() || app.confirm_.active) return;
-    if (ch >= '0' && ch <= '9') {
-        if (app.inputStr_.size() < 9) app.inputStr_.push_back(static_cast<char>(ch));
-        invalidate();
-    }
-}
-
 static void updateHover(int px, int py) {
     const POINT pt{px, py};
     const bool chartVisible = g_app && g_app->ctx && g_app->sc == SC_STOCK &&
@@ -2436,18 +2436,26 @@ static void updateHover(int px, int py) {
 // ============================================================
 // 键盘
 // ============================================================
-static void onKey(WPARAM vk) {
+static void onKey(WPARAM vk, bool repeated) {
     GuiApp& app = *g_app;
-    if (app.confirm_.active) { // R13：确认弹窗键盘支持
+    if (app.confirm_.active) {
+        if (repeated) return; // 确认需要一次新的按键，不能由长按触发。
         if (vk == VK_RETURN || vk == VK_SPACE) onButton(B_CONFIRM_OK, 0);
         else if (vk == VK_ESCAPE) onButton(B_CONFIRM_CANCEL, 0);
         return;
     }
-    if (app.inputActive_) { // R14：金额输入模式的键盘处理
-        if (vk == VK_RETURN) onButton(B_ST_BUYCUSTOM, 0);
-        else if (vk == VK_BACK) onButton(B_ST_BACKSPACE, 0);
-        else if (vk == VK_ESCAPE) onButton(B_ST_INPUT, 0); // 取消输入而非离开屏幕
-        return; // 输入模式下屏蔽其余快捷键
+    if (app.sc == SC_STOCK && app.inputActive_ && !app.modalActive()) {
+        // 数字与快捷键在同一条 WM_KEYDOWN 路径分流，唤起输入的 9 不会被写进金额。
+        if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) vk = '0' + (vk - VK_NUMPAD0);
+        if (vk >= '0' && vk <= '9') {
+            if (app.inputStr_.size() < 9) {
+                app.inputStr_.push_back(static_cast<char>(vk));
+                invalidate();
+            }
+        } else if (vk == VK_BACK) onButton(B_ST_BACKSPACE, 0);
+        else if (!repeated && vk == VK_RETURN) onButton(B_ST_BUYCUSTOM, 0);
+        else if (!repeated && vk == VK_ESCAPE) onButton(B_ST_INPUT, 0);
+        return;
     }
     if (vk == 'M') { // 静音开关（R6：状态持久化）
         audio::setMuted(!audio::g_muted);
@@ -2488,7 +2496,7 @@ static void onKey(WPARAM vk) {
         }
         return;
     }
-    if (app.sc == SC_TITLE) return;
+    if (app.sc == SC_TITLE || (app.sc == SC_STOCK && repeated)) return;
     if (vk == VK_ESCAPE) {
         doBack();
         invalidate();
@@ -2499,7 +2507,7 @@ static void onKey(WPARAM vk) {
         if (vk >= '1' && vk <= '8') idx = static_cast<int>(vk - '1');
         const int codes[] = {B_ST_B1, B_ST_B10, B_ST_BALL, B_ST_SELL, B_ST_LEV, B_ST_LEARN, B_ST_CAFF, B_ST_BARS};
         if (idx >= 0) onButton(codes[idx], 0);
-        else if (vk == '9') onButton(B_ST_INPUT, 0);
+        else if (vk == '9' || vk == VK_NUMPAD9) onButton(B_ST_INPUT, 0);
         return;
     }
     if (app.sc == SC_CAMPUS) { // R4：校园数字/字母快捷键（与控制台版一致）
@@ -2637,11 +2645,8 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_trackingMouse = false;
         updateHover(-1, -1);
         return 0;
-    case WM_CHAR:
-        onChar(wp);
-        return 0;
     case WM_KEYDOWN:
-        onKey(wp);
+        onKey(wp, (lp & (1L << 30)) != 0);
         return 0;
     case WM_TIMER:
         if (wp == 1 && g_app && g_app->ctx && !g_app->modalActive() &&
@@ -2949,6 +2954,41 @@ static int runSelfTest() {
         sfCheck(app.endingPage_ == 1, "结局页 1（重新开局）");
         onButton(B_END_RESTART, 0);
         sfCheck(!app.endingActive() && app.ctx && app.ctx->time->week() == 1, "重新开局回到第 1 周");
+        // 新局复现答辩的键盘交易，并验证长按不会重复提交或代替确认。
+        onKey('1', false);
+        onKey(VK_RETURN, false);
+        onKey('X', false);
+        auto& trading = *app.ctx;
+        const int cash = trading.player->wallet().get();
+        const int energy = trading.player->energy().get();
+        onKey('9', false);
+        sfCheck(app.inputActive_ && app.inputStr_.empty(), "金额快捷键进入空白输入");
+        onKey(VK_NUMPAD1, false);
+        onKey(VK_RETURN, false);
+        sfCheck(app.inputActive_ && app.inputStr_ == "1" &&
+                app.stFeedback_.find("买入失败") != std::string::npos &&
+                trading.player->wallet().get() == cash &&
+                trading.player->energy().get() == energy && trading.stock->shares() == 0,
+                "一元拒单保留草稿、现金、体力和持仓");
+        onKey(VK_ESCAPE, false);
+        onKey(VK_ESCAPE, true);
+        sfCheck(!app.inputActive_ && app.sc == SC_STOCK, "长按 Esc 不会从金额框退到校园");
+        const auto quote = trading.stock->quoteBuy(100);
+        onKey('1', false);
+        onKey('1', true);
+        sfCheck(trading.stock->shares() == quote.shares &&
+                cash - trading.player->wallet().get() == quote.cash,
+                "长按快捷买入只成交一次");
+        onKey('4', false);
+        onKey(VK_RETURN, true);
+        sfCheck(app.confirm_.active && trading.stock->shares() == quote.shares,
+                "自动重复的回车不会确认清仓");
+        onKey(VK_RETURN, false);
+        sfCheck(!app.confirm_.active && trading.stock->shares() == 0, "重新按回车后清仓");
+        onKey(VK_ESCAPE, false);
+        onKey('X', false);
+        sfCheck(app.stFeedback_ == GuiApp::kStockIntro && !app.msgLog_.empty(),
+                "重新进入股市时恢复操作提示，保留消息日志");
         onButton(B_END_TITLE, 0);
         app.backToTitle();
         sfCheck(app.sc == SC_TITLE && !app.ctx, "回标题清空对局");
