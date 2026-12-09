@@ -1805,10 +1805,11 @@ static void drawStock(Canvas& cv) {
     cv.button(676,643,282,31,"模拟涨跌 "+std::to_string(app.scenario_)+"%  ·  切换",B_ST_SCENARIO);
     const int bw=146, bh=37, gap=10;
     int bx=28, by=402;
-    cv.button(bx, by, bw, bh, "买入 100", B_ST_B1);
-    cv.button(bx + (bw + gap), by, bw, bh, "买入 1000", B_ST_B10);
-    cv.button(bx + 2 * (bw + gap), by, bw, bh, "最大买入", B_ST_BALL);
-    cv.button(bx + 3 * (bw + gap), by, bw, bh, "清仓", B_ST_SELL,0,market.shares()>0);
+    const bool canUseQuickTrade = !app.inputActive_;
+    cv.button(bx, by, bw, bh, "买入 100", B_ST_B1, 0, canUseQuickTrade);
+    cv.button(bx + (bw + gap), by, bw, bh, "买入 1000", B_ST_B10, 0, canUseQuickTrade);
+    cv.button(bx + 2 * (bw + gap), by, bw, bh, "最大买入", B_ST_BALL, 0, canUseQuickTrade);
+    cv.button(bx + 3 * (bw + gap), by, bw, bh, "清仓", B_ST_SELL, 0, canUseQuickTrade && market.shares() > 0);
     by += bh + gap;
     std::string lev = "杠杆 ×" + std::to_string(market.leverage()) + (market.shares() > 0 ? "  持仓中" : "  切换");
     cv.button(bx, by, bw, bh, lev, B_ST_LEV, 0, market.shares() == 0);
@@ -1831,7 +1832,7 @@ static void drawStock(Canvas& cv) {
         const std::string shown = app.inputStr_.empty() && !app.inputActive_
                                       ? "点击输入自定义金额…"
                                       : "本金 ¥" + (app.inputStr_.empty() ? "_" : app.inputStr_) +
-                                            (app.inputActive_ ? "｜输入数字，回车提交" : "");
+                                            (app.inputActive_ ? "｜回车提交，Esc 取消" : "");
         if (cv.btns) cv.btns->push_back({ib,L"",B_ST_FOCUS});
         cv.textN(bx + 12, by + 8, shown, kPal[ui::C_WHITE], cv.fM);
         cv.button(bx + 3 * (bw + gap), by, bw, bh,
@@ -2209,6 +2210,8 @@ static void onButton(int code, int arg) {
         invalidate();
         return;
     }
+    if (app.sc == SC_STOCK && app.inputActive_ &&
+        (code == B_ST_B1 || code == B_ST_B10 || code == B_ST_BALL || code == B_ST_SELL)) return;
     if (app.ctx && code == B_ST_BALL &&
         !app.ctx->stock->maxBuyBudget(app.ctx->player->wallet().get())) {
         app.stFeedback_ = "现金不足以买入一股并支付佣金。";
@@ -2965,6 +2968,11 @@ static int runSelfTest() {
         onKey('9', false);
         sfCheck(app.inputActive_ && app.inputStr_.empty(), "金额快捷键进入空白输入");
         onKey(VK_NUMPAD1, false);
+        onButton(B_ST_B1, 0);
+        onButton(B_ST_BALL, 0);
+        sfCheck(!app.confirm_.active && trading.player->wallet().get() == cash &&
+                trading.stock->shares() == 0 && app.inputStr_ == "1",
+                "编辑自定义金额时忽略快捷交易，保留金额草稿");
         onKey(VK_RETURN, false);
         sfCheck(app.inputActive_ && app.inputStr_ == "1" &&
                 app.stFeedback_.find("买入失败") != std::string::npos &&

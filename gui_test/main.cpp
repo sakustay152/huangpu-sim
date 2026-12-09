@@ -9,13 +9,14 @@
 //   5. 默认状态：启动停在标题页，seed=20260901，data/ 数值原样。
 //
 // 编译：见同目录 CMakeLists.txt / build.bat
-// 运行：huangpu_gui_min.exe [--data 目录] [--seed N]
-// 测试：huangpu_gui_min.exe --frames 30   （跑 30 帧后截图退出，不影响默认启动）
+// 运行：huangpu_gui_sfml.exe [--data 目录] [--seed N]
+// 测试：huangpu_gui_sfml.exe --frames 30   （跑 30 帧后截图退出，不影响默认启动）
 // ============================================================
 
 #include <SFML/Graphics.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -58,6 +59,7 @@
 namespace {
 
 // ---------- 颜色（统一放这里，改配色只改这一处） ----------
+constexpr sf::Vector2u kCanvasSize{1280, 720};
 const sf::Color kBg(18, 20, 26);
 const sf::Color kBar(32, 36, 46);
 const sf::Color kLine(64, 70, 86);
@@ -189,12 +191,14 @@ public:
 
     // 量一段文字在窗口里的像素宽度（点击命中用，不绘制）
     float textWidth(const std::string& s, unsigned size);
+    const std::string& input() const { return input_; }
 
     unsigned autoFrames = 0; // 仅测试用：>0 时跑 N 帧截图退出
 
 private:
     void handleEvents();
-    void handleClick(const sf::Vector2f& pos);
+    void updateView(sf::Vector2u size);
+    void handleClick(sf::Vector2i pixel);
     void submit();
     void resolveFlow();
     void queueEventDialog(const GameEvent* ev);
@@ -211,6 +215,7 @@ private:
     void screenshot();
 
     sf::RenderWindow window_;
+    sf::View view_{sf::FloatRect({0.f, 0.f}, sf::Vector2f(kCanvasSize))};
     sf::Font font_;
     sf::Texture logoTexture_;
     bool hasLogo_ = false;
@@ -227,8 +232,7 @@ private:
 
     bool endingPending_ = false;
     bool running_ = true;
-    bool enterHeld_ = false;     // 防止 KeyPressed 与 TextEntered 对同一次回车重复提交
-    bool backspaceHeld_ = false; // 同上，防止一次退格删两个字符
+    bool screenshotRequested_ = false;
     std::string input_;
 
     // 上一帧画出的正文行位置，用于把鼠标坐标换算成“点中了哪一行”
@@ -662,9 +666,11 @@ protected:
         out.push_back(L("现金 " + money(c->player->wallet().get()) + " ｜ 破产线：欠债 ≥ " +
                         money(static_cast<double>(c->config.balance().bankruptcyDebt))));
         out.push_back(R());
-        const auto quote = s->quoteBuy(100);
-        out.push_back(L("试算本金 100 元：预计 " + std::to_string(quote.shares) +
-                        " 股，扣款 " + money(quote.cash), kDim));
+        const auto tokens = strutil::split(strutil::toLower(app_.input()));
+        const bool typingBuy = !tokens.empty() &&
+            (tokens.front() == "b" || tokens.front() == "1" || tokens.front() == "2" || tokens.front() == "3");
+        const auto budget = typingBuy ? buyBudget(tokens, *c) : std::optional<int>{100};
+        out.push_back(preview(*c, budget));
         out.push_back(L(feedback_.empty() ? "请选择交易操作。" : feedback_, kCyan));
         out.push_back(R());
 
@@ -673,7 +679,7 @@ protected:
         for (int i = 0; i < static_cast<int>(opts.size()); ++i)
             if (opts[i] == s->leverage()) li = i;
         int nextLev = opts[(li + 1) % opts.size()];
-        out.push_back(L("[1:买入100] [2:买入1000] [3:买入All] [4:清仓]"));
+        out.push_back(L("[1:买入100] [2:买入1000] [3:最大买入] [4:清仓]"));
         out.push_back(L("[5:杠杆 x" + std::to_string(s->leverage()) + "→x" +
                         std::to_string(nextLev) + "] [6:学股市知识 -" +
                         std::to_string(c->config.balance().learnStockStaminaCost) + "体力] [q:返回]"));
@@ -693,34 +699,16 @@ protected:
             app_.screens().pop();
             return;
         }
-        // 控制台版炒股屏的 1-6 快捷键（原来由鼠标按钮/按键触发，这里保留）
-        if (cmd == "1") { clickBuy(100); return; }
-        if (cmd == "2") { clickBuy(1000); return; }
-        if (cmd == "3") { clickBuy(c->stock->maxBuyBudget(c->player->wallet().get())); return; }
+        auto tokens = strutil::split(cmd);
+        if (tokens[0] == "b" || cmd == "1" || cmd == "2" || cmd == "3") {
+            const auto budget = buyBudget(tokens, *c);
+            if (budget) clickBuy(*budget);
+            else feedback_ = "买入失败：请输入 b <正整数金额> 或 b all。";
+            return;
+        }
         if (cmd == "4") { clickSellAll(); return; }
         if (cmd == "5") { clickCycleLeverage(); return; }
-        if (cmd == "6") {
-            clickLearn();
-            return;
-        }
-
-        // 控制台版“输入被重定向”时的行命令回退
-        auto tokens = strutil::split(cmd);
-        if (tokens.empty()) return;
-        if (tokens[0] == "b" && tokens.size() >= 2) {
-            int yuan = 0;
-            if (tokens[1] == "all") yuan = c->stock->maxBuyBudget(c->player->wallet().get());
-            else {
-                try {
-                    yuan = std::stoi(tokens[1]);
-                } catch (...) {
-                    feedback_ = "金额要是数字或 all";
-                    return;
-                }
-            }
-            clickBuy(yuan);
-            return;
-        }
+        if (cmd == "6") { clickLearn(); return; }
         if (tokens[0] == "s") { clickSellAll(); return; }
         if (tokens[0] == "l") { clickCycleLeverage(); return; }
         if (tokens[0] == "learn") {
@@ -731,6 +719,34 @@ protected:
     }
 
 private:
+    static std::optional<int> buyBudget(const std::vector<std::string>& tokens, const GameContext& c) {
+        if (tokens.size() == 1) {
+            if (tokens[0] == "1") return 100;
+            if (tokens[0] == "2") return 1000;
+            if (tokens[0] == "3") return c.stock->maxBuyBudget(c.player->wallet().get());
+        }
+        if (tokens.size() != 2 || tokens[0] != "b") return std::nullopt;
+        if (tokens[1] == "all") return c.stock->maxBuyBudget(c.player->wallet().get());
+        int budget = 0;
+        const auto& text = tokens[1];
+        const auto end = text.data() + text.size();
+        const auto parsed = std::from_chars(text.data(), end, budget);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || budget <= 0) return std::nullopt;
+        return budget;
+    }
+
+    static Line preview(const GameContext& c, std::optional<int> budget) {
+        if (!budget) return L("试算：请输入 b <正整数金额> 或 b all。", kAccent);
+        const auto quote = c.stock->quoteBuy(*budget);
+        const std::string prefix = "试算本金 " + std::to_string(*budget) + " 元：";
+        if (quote.tooLarge) return L(prefix + "超过单笔金额上限。", kAccent);
+        if (!quote.shares) return L(prefix + "不足一股。", kAccent);
+        const bool affordable = c.player->wallet().canAfford(quote.cash);
+        return L(prefix + std::to_string(quote.shares) + " 股，扣款 " + money(quote.cash) +
+                 "（含佣金 " + money(quote.commission) + "）" + (affordable ? "" : "，现金不足。"),
+                 affordable ? kCyan : kAccent);
+    }
+
     void clickBuy(int yuan) {
         GameContext* c = app_.ctx();
         if (!c) return;
@@ -1123,7 +1139,7 @@ std::string GuiScreen::clickByMarkers(
 // GuiApp 的实现
 // ============================================================
 GuiApp::GuiApp(const std::string& dataDir, const std::string& saveDir, std::uint64_t seed)
-    : window_(sf::VideoMode({1280u, 720u}), "黄埔江上又一人 · 最简 SFML 图形界面"),
+    : window_(sf::VideoMode(kCanvasSize), "黄埔江上又一人 · 最简 SFML 图形界面"),
       config_(dataDir),
       rng_(seed),
       saves_(saveDir) {
@@ -1144,6 +1160,8 @@ GuiApp::GuiApp(const std::string& dataDir, const std::string& saveDir, std::uint
         hasLogo_ = true;
     }
     window_.setFramerateLimit(60);
+    window_.setKeyRepeatEnabled(false);
+    updateView(window_.getSize());
 }
 
 void GuiApp::run() {
@@ -1156,7 +1174,10 @@ void GuiApp::run() {
         if (IScreen* top = screens_.top()) top->render();
 
         const bool last = autoFrames != 0 && ++frame >= autoFrames;
-        if (last) screenshot(); // 必须在 display() 之前读：交换后缓冲就没了
+        if (last || screenshotRequested_) {
+            screenshot();
+            screenshotRequested_ = false;
+        }
         window_.display();
         if (last) window_.close();
     }
@@ -1168,58 +1189,40 @@ void GuiApp::handleEvents() {
             window_.close();
             return;
         }
-        if (const auto* key = event->getIf<sf::Event::KeyPressed>()) {
-            if (key->code == sf::Keyboard::Key::Enter) {
-                if (!enterHeld_) {
-                    enterHeld_ = true;
-                    submit();
-                }
-            } else if (key->code == sf::Keyboard::Key::Backspace) {
-                if (!backspaceHeld_) {
-                    backspaceHeld_ = true;
-                    if (!input_.empty()) input_.pop_back();
-                }
-            } else if (key->code == sf::Keyboard::Key::F12) {
-                screenshot(); // 调试用：把当前画面存成 screenshot.png（默认不影响游戏）
+        if (const auto* resized = event->getIf<sf::Event::Resized>()) {
+            updateView(resized->size);
+        } else if (const auto* key = event->getIf<sf::Event::KeyPressed>()) {
+            switch (key->code) {
+            case sf::Keyboard::Key::Enter: submit(); break;
+            case sf::Keyboard::Key::Backspace:
+                if (!input_.empty()) input_.pop_back();
+                break;
+            case sf::Keyboard::Key::F12: screenshotRequested_ = true; break;
+            default: break;
             }
-        }
-        if (const auto* key = event->getIf<sf::Event::KeyReleased>()) {
-            if (key->code == sf::Keyboard::Key::Enter) enterHeld_ = false;
-            if (key->code == sf::Keyboard::Key::Backspace) backspaceHeld_ = false;
-        }
-        if (const auto* text = event->getIf<sf::Event::TextEntered>()) {
-            const char32_t u = text->unicode;
-            if (u == 13) {
-                if (!enterHeld_) {
-                    enterHeld_ = true;
-                    submit();
-                }
-            } else if (u == 8) {
-                if (!backspaceHeld_) {
-                    backspaceHeld_ = true;
-                    if (!input_.empty()) input_.pop_back();
-                }
-            } else if (u >= 32 && u < 127 && input_.size() < 64) {
-                // 命令只用到 ASCII：数字、字母、空格；中文输入法不会影响这里。
-                input_.push_back(static_cast<char>(u));
-            }
-        }
-        if (const auto* mouse = event->getIf<sf::Event::MouseButtonPressed>()) {
-            if (mouse->button == sf::Mouse::Button::Left)
-                handleClick({static_cast<float>(mouse->position.x),
-                             static_cast<float>(mouse->position.y)});
+        } else if (const auto* text = event->getIf<sf::Event::TextEntered>()) {
+            const char32_t ch = text->unicode;
+            if (ch >= 32 && ch < 127 && input_.size() < 64) input_.push_back(static_cast<char>(ch));
+        } else if (const auto* mouse = event->getIf<sf::Event::MouseButtonPressed>()) {
+            if (mouse->button == sf::Mouse::Button::Left) handleClick(mouse->position);
         }
     }
-    // 一次按键的 KeyPressed/TextEntered 通常在同一批事件里；本帧结束就解除防抖，
-    // 这样即使某台机器只发 TextEntered（没有 KeyReleased），下一次回车仍然有效。
-    enterHeld_ = false;
-    backspaceHeld_ = false;
+}
+
+void GuiApp::updateView(sf::Vector2u size) {
+    if (size.x == 0 || size.y == 0) return;
+    const float scale = std::min(float(size.x) / kCanvasSize.x, float(size.y) / kCanvasSize.y);
+    const sf::Vector2f viewportSize{kCanvasSize.x * scale / size.x, kCanvasSize.y * scale / size.y};
+    const sf::Vector2f viewportOrigin = (sf::Vector2f{1.f, 1.f} - viewportSize) / 2.f;
+    view_.setViewport(sf::FloatRect(viewportOrigin, viewportSize));
+    window_.setView(view_);
 }
 
 // 鼠标左键：先按上一帧记录的行位置找到被点中的那一行，
 // 再交给当前屏幕把“标记”翻译成原命令。
-void GuiApp::handleClick(const sf::Vector2f& pos) {
-    if (clickLines_.empty()) return; // 本帧已经处理过一次点击，避免连点误触
+void GuiApp::handleClick(sf::Vector2i pixel) {
+    if (clickLines_.empty() || !window_.getViewport(view_).contains(pixel)) return;
+    const sf::Vector2f pos = window_.mapPixelToCoords(pixel, view_);
     IScreen* top = screens_.top();
     if (!top) return;
     auto* gui = dynamic_cast<GuiScreen*>(top);
@@ -1228,6 +1231,7 @@ void GuiApp::handleClick(const sf::Vector2f& pos) {
     for (const auto& line : clickLines_) {
         if (pos.y >= line.top && pos.y < line.bottom) {
             if (gui->handleClick(line.text, pos.x - 40.f)) {
+                input_.clear();
                 clickLines_.clear(); // 页面可能已切换，本帧后续点击不再用旧坐标
                 return;
             }
@@ -1235,7 +1239,10 @@ void GuiApp::handleClick(const sf::Vector2f& pos) {
         }
     }
     // 没有点中具体行：交给“任意点击继续”的页面（背包/周报/结局/帮助/事件结果）
-    if (gui->handleClick("", -1.f)) clickLines_.clear();
+    if (gui->handleClick("", -1.f)) {
+        input_.clear();
+        clickLines_.clear();
+    }
 }
 
 void GuiApp::submit() {
@@ -1243,6 +1250,7 @@ void GuiApp::submit() {
     if (!top) return;
     std::string cmd = input_;
     input_.clear();
+    clickLines_.clear();
     top->handleInput(cmd); // 屏幕内部决定 push/pop/执行行动
 }
 
@@ -1430,7 +1438,10 @@ void GuiApp::drawPage(const std::string& title,
                       const std::string& hint,
                       unsigned fontSize,
                       float lineHeight) {
-    window_.clear(kBg);
+    window_.clear();
+    sf::RectangleShape page(sf::Vector2f{float(kCanvasSize.x), float(kCanvasSize.y)});
+    page.setFillColor(kBg);
+    window_.draw(page);
     clickLines_.clear();
 
     // 顶部标题栏
@@ -1542,7 +1553,7 @@ void GuiApp::drawRule(float y) {
 
 void GuiApp::screenshot() {
     sf::Texture texture;
-    if (!texture.resize(sf::Vector2u(1280u, 720u))) return; // [[nodiscard]]
+    if (!texture.resize(window_.getSize())) return;
     texture.update(window_);
     (void)texture.copyToImage().saveToFile("screenshot.png");
 }
