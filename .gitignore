@@ -29,3 +29,6 @@ build-vs/
 SFML-3.1.0/
 sfml-saves/
 ~$*.docx
+
+# macOS metadata
+.DS_Store

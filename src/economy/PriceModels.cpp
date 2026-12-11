@@ -2,45 +2,73 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
-double BasePriceModel::price(const PriceContext& c) const {
-    double locFactor = 1.0;
-    auto it = c.goods.locFactor.find(c.location.id);
-    if (it != c.goods.locFactor.end()) locFactor = it->second;
-    return static_cast<double>(c.goods.basePrice) * locFactor;
+namespace {
+constexpr double kMinPrice = 1.0;
+constexpr double kMaxPrice = 999999.0;
 }
 
-double SeasonDecorator::factor(const PriceContext& c) const {
-    for (int w : c.goods.peakWeeks)
-        if (w == c.week) return 1.0 + amp_;
+double BasePriceModel::price(const PriceContext& context) const {
+    double locationFactor = 1.0;
+    const auto it = context.goods.locFactor.find(context.location.id);
+    if (it != context.goods.locFactor.end() && it->second > 0.0) locationFactor = it->second;
+    return static_cast<double>(context.goods.basePrice) * locationFactor;
+}
+
+PriceDecorator::PriceDecorator(std::unique_ptr<IPriceModel> inner)
+    : inner_(std::move(inner)) {
+    if (!inner_) throw std::invalid_argument("PriceDecorator 不能包装空价格模型");
+}
+
+double PriceDecorator::price(const PriceContext& context) const {
+    const double multiplier = factor(context);
+    if (!std::isfinite(multiplier) || multiplier <= 0.0) return inner_->price(context);
+    return inner_->price(context) * multiplier;
+}
+
+SeasonDecorator::SeasonDecorator(std::unique_ptr<IPriceModel> inner, double amplitude)
+    : PriceDecorator(std::move(inner)), amplitude_(std::max(0.0, amplitude)) {}
+
+double SeasonDecorator::factor(const PriceContext& context) const {
+    if (std::find(context.goods.peakWeeks.begin(), context.goods.peakWeeks.end(), context.week)
+        != context.goods.peakWeeks.end()) return 1.0 + amplitude_;
     return 1.0;
 }
 
-double TrendDecorator::factor(const PriceContext& c) const {
-    return 1.0 + c.trend;
+double TrendDecorator::factor(const PriceContext& context) const {
+    return std::max(0.05, 1.0 + context.trend);
 }
 
-double ShockDecorator::factor(const PriceContext& c) const {
-    return c.shockMult;
+double EventShockDecorator::factor(const PriceContext& context) const {
+    return std::isfinite(context.shockMult)
+        ? std::clamp(context.shockMult, 0.2, 3.0) : 1.0;
 }
 
-double NoiseDecorator::factor(const PriceContext& c) const {
-    return c.noiseMult;
+double NoiseDecorator::factor(const PriceContext& context) const {
+    return std::isfinite(context.noiseMult)
+        ? std::clamp(context.noiseMult, 0.5, 1.5) : 1.0;
 }
 
-double ClampDecorator::price(const PriceContext& c) const {
-    double p = inner_->price(c);
-    p = std::clamp(p, 1.0, 999999.0);
-    return std::round(p);
+ClampDecorator::ClampDecorator(std::unique_ptr<IPriceModel> inner,
+                               double minPrice, double maxPrice)
+    : PriceDecorator(std::move(inner)),
+      minPrice_(std::clamp(std::isfinite(minPrice) ? minPrice : kMinPrice, kMinPrice, 999999999.0)),
+      maxPrice_(std::clamp(std::isfinite(maxPrice) ? maxPrice : kMaxPrice, minPrice_, 999999999.0)) {}
+
+double ClampDecorator::price(const PriceContext& context) const {
+    const double value = inner_->price(context);
+    if (!std::isfinite(value)) return minPrice_;
+    return std::round(std::clamp(value, minPrice_, maxPrice_));
 }
 
-std::unique_ptr<IPriceModel> buildDefaultPriceChain(const BalanceDef& b) {
-    // 组装顺序：base → season → trend → shock → noise → clamp
-    std::unique_ptr<IPriceModel> chain = std::make_unique<BasePriceModel>();
-    chain = std::make_unique<SeasonDecorator>(std::move(chain), b.seasonAmp);
-    chain = std::make_unique<TrendDecorator>(std::move(chain));
-    chain = std::make_unique<ShockDecorator>(std::move(chain));
-    chain = std::make_unique<NoiseDecorator>(std::move(chain));
-    chain = std::make_unique<ClampDecorator>(std::move(chain));
-    return chain;
+std::unique_ptr<IPriceModel> buildDefaultPriceChain(const BalanceDef& balance,
+                                                    double minPrice, double maxPrice) {
+    std::unique_ptr<IPriceModel> model = std::make_unique<BasePriceModel>();
+    model = std::make_unique<SeasonDecorator>(std::move(model), balance.seasonAmp);
+    model = std::make_unique<TrendDecorator>(std::move(model));
+    model = std::make_unique<EventShockDecorator>(std::move(model));
+    model = std::make_unique<NoiseDecorator>(std::move(model));
+    model = std::make_unique<ClampDecorator>(std::move(model), minPrice, maxPrice);
+    return model;
 }

@@ -123,6 +123,7 @@ void GameContext::initNewGame() {
     player->wallet().add(config.balance().startMoney);
     market->syncWeek(1);
     market->onWeekStart(); // 第 1 周趋势
+    market->onDayTick();   // 初始化首日行情和特惠
     market->rollRumor();   // 生成对第 2 周的情报
     rumors = market->rumorTexts();
     bus.publish(WeekStartedEvent{1});

@@ -411,7 +411,7 @@ protected:
         std::vector<Line> out;
         out.push_back(L(strutil::padRight("序号", 6) + strutil::padRight("商品", 14) +
                         strutil::padRight("买价", 7) + strutil::padRight("卖价", 7) +
-                        strutil::padRight("持有", 6) + strutil::padRight("限购余", 7) + "趋势"));
+                        strutil::padRight("持有", 6) + strutil::padRight("可买", 7) + strutil::padRight("库存", 7) + "趋势"));
         out.push_back(R());
 
         auto listings = c->market->listAt(c->locationId);
@@ -432,13 +432,14 @@ protected:
                                 strutil::padRight(std::to_string(li.sellPrice), 7) +
                                 strutil::padRight(std::to_string(owned), 6) +
                                 strutil::padRight(li.canBuy ? std::to_string(li.quotaLeft) : "—", 7) +
+                                strutil::padRight(li.canBuy ? std::to_string(li.stockLeft) : "—", 7) +
                                 arrow,
                             col));
             ++i;
         }
         out.push_back(R());
         out.push_back(L(feedback_, kCyan));
-        out.push_back(L("b <序号> [数量|max] 买入    s <序号> [数量|max] 卖出    q 返回（限购每日刷新）"));
+        out.push_back(L("b <序号> [数量|max] 买入    s <序号> [数量|max] 卖出    q 返回（限购每日重置，库存逐日补充）"));
         return out;
     }
 
@@ -483,9 +484,7 @@ protected:
         if (tokens.size() >= 3) {
             if (tokens[2] == "max") {
                 if (isBuy) {
-                    int affordable = li.buyPrice > 0 ? c->player->wallet().get() / li.buyPrice : 0;
-                    int fit = c->player->inventory().freeSlots() / li.goods->slots;
-                    qty = std::min({li.quotaLeft, affordable, fit});
+                    qty = c->trade->maxBuyQuantity(*c, goodsId);
                 } else {
                     const Inventory::Item* item = c->player->inventory().find(goodsId);
                     qty = item ? item->qty : 0;
@@ -508,7 +507,7 @@ protected:
     }
 
 private:
-    std::string feedback_ = "买低卖高，限购每日刷新。成交后推进游戏时间。";
+    std::string feedback_ = "买低卖高，限购每日重置，库存逐日补充。成交后推进游戏时间。";
 };
 
 // ---------------- 移动 ----------------

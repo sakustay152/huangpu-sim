@@ -1,7 +1,7 @@
 # 《黄埔江上又一人》· 校园浮生录
 
 > 面向对象程序设计课程项目 · 模拟经营方向（类《北京浮生记》）
-> 上海书大校园舞台 · 16+2 周学期制 · 钱 / 学业 / 人际 三线经营
+> 上海大学宝山校区取材 · 16+2 周学期制 · 钱 / 学业 / 人际 三线经营
 
 **一句话**：大一新生决定这学期不再向家里要钱，在 16 个教学周 + 2 周考试周（共 18 周）里跑地点、看行情、低买高卖、打工、学习、社交，期末攒够下学期的学费，并决定自己成为什么样的人。
 
@@ -18,7 +18,7 @@ cd build
 huangpu_gui.exe        REM Win32 正式版，含场景、音乐和下单试算
 huangpu_sim.exe        REM 游戏本體（控制台垂直切片）
 huangpu_simulate.exe   REM headless 模拟器（不开窗口直接跑批）
-huangpu_tests.exe      REM 规则测试（151 项断言）
+huangpu_tests.exe      REM 核心规则测试
 ```
 
 也可以用 CMake（组员用 IDE / 其它机器时）：
@@ -26,7 +26,14 @@ huangpu_tests.exe      REM 规则测试（151 项断言）
 ```bat
 cmake -S . -B build -A x64
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
+
+## 经济与交易
+
+Win32、SFML 和控制台共享市场规则。可买数受当日限购和当地库存约束，实际成交还要检查现金与背包。库存每天补充，周一只补一次。旧存档保留限购并为缺失的库存建立默认值。每周室友情报由 `NewsSystem` 管理，好友密报可追加显示。
+
+正式玩法采用 18 周、按小时推进且移动消耗体力。组员 B 的 12 周平衡样例、付费情报和路网报价由经济专项测试覆盖，作为独立设计保存在源码中。
 
 ## 组员 E 的 SFML 界面
 

@@ -1,0 +1,19 @@
+{
+  "description": "上海大学宝山校区风格的游戏示意路网；分钟数和路费为玩法参数，并非官方测绘数据。路线按双向通行处理。",
+  "edges": [
+    {"from": "dorm", "to": "canteen", "minutes": 5, "fare": 2},
+    {"from": "dorm", "to": "store", "minutes": 6, "fare": 2},
+    {"from": "dorm", "to": "library", "minutes": 8, "fare": 3},
+    {"from": "dorm", "to": "westgate", "minutes": 12, "fare": 5},
+    {"from": "dorm", "to": "club", "minutes": 10, "fare": 4},
+    {"from": "canteen", "to": "store", "minutes": 4, "fare": 2},
+    {"from": "canteen", "to": "library", "minutes": 7, "fare": 3},
+    {"from": "canteen", "to": "club", "minutes": 7, "fare": 4},
+    {"from": "store", "to": "library", "minutes": 6, "fare": 3},
+    {"from": "store", "to": "westgate", "minutes": 5, "fare": 3},
+    {"from": "store", "to": "club", "minutes": 8, "fare": 4},
+    {"from": "library", "to": "club", "minutes": 5, "fare": 3},
+    {"from": "library", "to": "westgate", "minutes": 12, "fare": 5},
+    {"from": "westgate", "to": "club", "minutes": 9, "fare": 4}
+  ]
+}
