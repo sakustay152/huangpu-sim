@@ -14,7 +14,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 # 收集源码
 file(GLOB_RECURSE LIB_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
-list(FILTER LIB_SOURCES EXCLUDE_REGEX ".*/main/.*")
+list(FILTER LIB_SOURCES EXCLUDE REGEX ".*/main/.*")
 
 # 公共库（游戏规则层：core/economy/player/events/story/time/ui/save/simulate）
 add_library(huangpu_core STATIC ${LIB_SOURCES})
