@@ -373,12 +373,13 @@ int main(int argc, char** argv) {
                   "超限购 → QuotaExceeded");
             check(r2.maxQty == pbQuota, "超限购时 maxQty = 当日限购");
 
-            // 现金：只剩 50 元，咖啡券单价约 10 元
-            t.player->wallet().spend(t.player->wallet().get() - 50);
+            // 现金：按当前报价留下正好够买一张的钱。
+            const int oneCoffee = t.market->buyPrice("store", "coffee_ticket");
+            t.player->wallet().spend(t.player->wallet().get() - oneCoffee);
             auto r3 = t.trade->buy(t, "coffee_ticket", 10);
             check(!r3.ok && r3.code == TradeError::NotEnoughCash,
                   "现金不足 → NotEnoughCash");
-            check(r3.maxQty > 0 && r3.maxQty <= 5, "现金不足时 maxQty=可买件数");
+            check(r3.maxQty == 1, "现金不足时 maxQty=可买件数");
 
             // 数量非法
             auto r4 = t.trade->buy(t, "coffee_ticket", 0);

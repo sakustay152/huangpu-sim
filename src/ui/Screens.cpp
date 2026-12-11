@@ -160,7 +160,7 @@ void MarketScreen::draw() {
     header("市场 · " + (loc ? loc->name : c->locationId) + " · 现金 " + money(c->player->wallet().get()));
     line(strutil::padRight("序号", 6) + strutil::padRight("商品", 14) +
          strutil::padRight("买价", 7) + strutil::padRight("卖价", 7) +
-         strutil::padRight("持有", 6) + strutil::padRight("限购余", 7) + "趋势");
+         strutil::padRight("持有", 6) + strutil::padRight("可买", 7) + strutil::padRight("库存", 7) + "趋势");
     rule();
     auto listings = c->market->listAt(c->locationId);
     int i = 1;
@@ -178,12 +178,13 @@ void MarketScreen::draw() {
                                                   ? c->player->inventory().find(li.goods->id)->qty
                                                   : 0), 6) +
              strutil::padRight(li.canBuy ? std::to_string(li.quotaLeft) : "—", 7) +
+             strutil::padRight(li.canBuy ? std::to_string(li.stockLeft) : "—", 7) +
              console::paint(arrow, color));
         ++i;
     }
     rule();
     line(console::paint(feedback_, console::CYAN));
-    line("b <序号> [数量|max] 买入    s <序号> [数量|max] 卖出    q 返回（限购每日刷新）");
+    line("b <序号> [数量|max] 买入    s <序号> [数量|max] 卖出    q 返回（限购每日重置，库存逐日补充）");
 }
 
 void MarketScreen::handleInput(const std::string& in) {
@@ -224,9 +225,7 @@ void MarketScreen::handleInput(const std::string& in) {
     if (tokens.size() >= 3) {
         if (tokens[2] == "max") {
             if (isBuy) {
-                int affordable = li.buyPrice > 0 ? c->player->wallet().get() / li.buyPrice : 0;
-                int fit = c->player->inventory().freeSlots() / li.goods->slots;
-                qty = std::min({li.quotaLeft, affordable, fit});
+                qty = c->trade->maxBuyQuantity(*c, goodsId);
             } else {
                 const Inventory::Item* item = c->player->inventory().find(goodsId);
                 qty = item ? item->qty : 0;

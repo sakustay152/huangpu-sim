@@ -36,18 +36,27 @@ target_link_libraries(huangpu_simulate PRIVATE huangpu_core)
 add_executable(huangpu_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_main.cpp)
 target_link_libraries(huangpu_tests PRIVATE huangpu_core)
 
-# 把 data/ 拷到运行目录，保证任意目录构建后可直接运行
-add_custom_command(TARGET huangpu_sim POST_BUILD
+add_executable(huangpu_economy_tests tests/economy_tests.cpp)
+target_link_libraries(huangpu_economy_tests PRIVATE huangpu_core)
+
+enable_testing()
+add_test(NAME core COMMAND huangpu_tests)
+add_test(NAME economy COMMAND huangpu_economy_tests)
+set_tests_properties(core economy PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# 控制台和 Win32 共用输出目录，数据只由一个目标复制。
+add_custom_target(huangpu_runtime_data
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:huangpu_sim>/data)
+            "${CMAKE_CURRENT_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:huangpu_core>/data"
+    VERBATIM)
+add_dependencies(huangpu_sim huangpu_runtime_data)
+add_dependencies(huangpu_simulate huangpu_runtime_data)
 
 if (WIN32)
     add_executable(huangpu_gui WIN32 main/main_gui.cpp)
     target_link_libraries(huangpu_gui PRIVATE huangpu_core user32 gdi32 gdiplus winmm)
     set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT huangpu_gui)
-    add_custom_command(TARGET huangpu_gui POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-                ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:huangpu_gui>/data)
+    add_dependencies(huangpu_gui huangpu_runtime_data)
 endif()
 
 # 组员 E 的 SFML 界面复用规则库，在独立目录生成。

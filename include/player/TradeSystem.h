@@ -27,6 +27,7 @@ public:
     explicit TradeSystem(const ConfigManager& cfg) : cfg_(cfg) {}
 
     TradeResult buy(GameContext& ctx, const std::string& goodsId, int qty) const;
+    int maxBuyQuantity(const GameContext& ctx, const std::string& goodsId) const;
     TradeResult sell(GameContext& ctx, const std::string& goodsId, int qty) const;
 
     // 期末估值：背包按各地最高卖价估算（模拟器/结局判定/结局页共用）
@@ -39,6 +40,9 @@ private:
 
     // v2 时间系统：成交一趟市场要花时间（买/卖各 tradeHours 小时）
     void passMarketHour(GameContext& ctx) const;
+
+    int buyUnitPrice(const GameContext& ctx, const std::string& goodsId) const;
+    int bulkUnitPrice(int unit) const;
 
     const ConfigManager& cfg_;
 };

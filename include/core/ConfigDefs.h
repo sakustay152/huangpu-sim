@@ -132,7 +132,7 @@ struct GoodsDef {
     int basePrice = 1;            // 基准价
     double spread = 0.08;         // 买卖价差
     int slots = 1;                // 每件占格
-    int limitPerDay = 15;         // 每地点每次到访限购（1 行动点=1 天，分工 3.4"每日 10-20 件"）
+    int limitPerDay = 15;         // 每个销售地点的每日限购额度
     std::vector<std::string> soldAt;              // 有售地点
     std::map<std::string, double> locFactor;      // 地点价格系数（缺省 1.0）
     std::vector<int> peakWeeks;                   // 需求高峰周

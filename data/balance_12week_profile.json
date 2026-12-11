@@ -1,0 +1,40 @@
+{
+  "startMoney": 3000,
+  "weeklyExpense": 250,
+  "targetMoney": 12000,
+  "weeks": 12,
+  "teachingWeeks": 12,
+  "midtermWeek": 6,
+  "examStartWeek": 12,
+  "maxSlots": 30,
+  "rumorAccuracy": 0.85,
+  "trendAmp": 0.3,
+  "noiseAmp": 0.15,
+  "seasonAmp": 0.35,
+  "umbrellaRainFactor": 1.8,
+  "eventChance": 0.22,
+  "jobs": {
+    "canteen": [
+      120,
+      160
+    ],
+    "store": [
+      140,
+      180
+    ],
+    "westgate": [
+      100,
+      140
+    ]
+  },
+  "minPrice": 1,
+  "maxPrice": 999999,
+  "maxDailyChange": 0.15,
+  "maxWeeklyChange": 0.3,
+  "maxShockMultiplier": 3.0,
+  "maxShockDays": 30,
+  "dailySpecialDiscount": 0.75,
+  "rumorCost": 30,
+  "dailyStockReplenishRatio": 0.2,
+  "stockCapacityMultiplier": 3.0
+}

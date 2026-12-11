@@ -767,7 +767,7 @@ public:
         }
         while (msgLog_.size() > 30) msgLog_.pop_front();
     }
-    std::string mkFeedback_ = "买低卖高，限购每日刷新。";
+    std::string mkFeedback_ = "可买数受当日限购和本地库存限制，库存每日补充。";
     std::string saveDir_; // R6：GUI 配置文件目录
     std::string slFeedback_;
     std::string soFeedback_;
@@ -839,7 +839,7 @@ public:
         ending_ = nullptr;
         endingPage_ = 0;
         sc = SC_CAMPUS;
-        mkFeedback_ = "买低卖高，限购每日刷新。";
+        mkFeedback_ = "可买数受当日限购和本地库存限制，库存每日补充。";
         ctx->lastFeedback = "开学了。启动资金 ¥" + std::to_string(cfg.balance().startMoney) +
                             "，这学期不再向家里要钱。\n提示：移动 → 市场低买高卖；打工稳赚不赔；"
                             "24:00 前回宿舍睡觉（熬过凌晨 2 点会昏迷）；校园按钮下有耗时/体力标注。";
@@ -1140,9 +1140,7 @@ public:
             qty = 10;
         } else if (mode == 3) { // max
             if (isBuy) {
-                int affordable = li.buyPrice > 0 ? c->player->wallet().get() / li.buyPrice : 0;
-                int fit = c->player->inventory().freeSlots() / li.goods->slots;
-                qty = std::min({li.quotaLeft, affordable, fit});
+                qty = c->trade->maxBuyQuantity(*c, goodsId);
             } else {
                 const Inventory::Item* item = c->player->inventory().find(goodsId);
                 qty = item ? item->qty : 0;
@@ -1475,7 +1473,8 @@ static void drawMarket(Canvas& cv) {
     cv.text(x + 130, y, L"买价", kPal[ui::C_DIM], cv.fS);
     cv.text(x + 220, y, L"卖价", kPal[ui::C_DIM], cv.fS);
     cv.text(x + 310, y, L"持有", kPal[ui::C_DIM], cv.fS);
-    cv.text(x + 380, y, L"限购余", kPal[ui::C_DIM], cv.fS);
+    cv.text(x + 380, y, L"可买", kPal[ui::C_DIM], cv.fS);
+    cv.text(x + 427, y, L"库存", kPal[ui::C_DIM], cv.fS);
     cv.text(x + 460, y, L"趋势", kPal[ui::C_DIM], cv.fS);
     cv.text(x + 510, y, L"备注", kPal[ui::C_DIM], cv.fS);
     const auto listings = c->market->listAt(c->locationId);
@@ -1506,18 +1505,22 @@ static void drawMarket(Canvas& cv) {
             } else {
                 cv.text(x + 310, y + 8, L"0", kPal[ui::C_DIM], cv.fM);
             }
-            if (li.canBuy)
+            if (li.canBuy) {
                 cv.textN(x + 380, y + 8, std::to_string(li.quotaLeft), kPal[ui::C_TEXT], cv.fM);
-            else
+                cv.textN(x + 427, y + 8, std::to_string(li.stockLeft), kPal[ui::C_TEXT], cv.fM);
+            } else {
                 cv.text(x + 380, y + 8, L"—", kPal[ui::C_DIM], cv.fM);
+                cv.text(x + 427, y + 8, L"—", kPal[ui::C_DIM], cv.fM);
+            }
             std::string arrow = c->market->trendArrow(c->locationId, li.goods->id);
             bool up = arrow.size() >= 3 && static_cast<unsigned char>(arrow[2]) == 0xB2;
             cv.textN(x + 460, y + 8, arrow.empty() ? "─" : arrow,
                      up ? kPal[ui::C_UP] : (arrow.empty() ? kPal[ui::C_DIM] : kPal[ui::C_DOWN]), cv.fM);
             std::string note;
-            if (special) note = "★特惠";
-            else if (!li.canBuy) note = "只卖不买";
-            else if (li.quotaLeft <= 0) note = "今日限购完";
+            if (!li.canBuy) note = "仅可卖出";
+            else if (li.stockLeft == 0) note = "暂时售罄";
+            else if (li.quotaLeft == 0) note = "今日限购完";
+            else if (special) note = "★特惠";
             cv.textN(x + 510, y + 8, note, special ? kPal[ui::C_GOLD] : kPal[ui::C_DIM], cv.fS);
             // 操作按钮
             bool canBuy = li.canBuy && li.quotaLeft > 0;
@@ -2341,7 +2344,7 @@ static void onButtonDirect(int code, int arg) {
     case B_TITLE_EXIT:  app.quit_ = true; PostQuitMessage(0); break;
     // ---- 校园 ----
     case B_C_MOVE:    app.sc = SC_TRAVEL; audio::play("open"); break;
-    case B_C_MARKET:  app.sc = SC_MARKET; app.mkFeedback_ = "买低卖高，限购每日刷新。"; audio::play("open"); break;
+    case B_C_MARKET:  app.sc = SC_MARKET; app.mkFeedback_ = "可买数受当日限购和本地库存限制，库存每日补充。"; audio::play("open"); break;
     case B_C_WORK:    app.performAction(std::make_unique<WorkCommand>()); break;
     case B_C_STUDY:   app.performAction(std::make_unique<StudyCommand>()); break;
     case B_C_SOCIAL:  app.enterSocial(); app.sc = SC_SOCIAL; audio::play("open"); break;

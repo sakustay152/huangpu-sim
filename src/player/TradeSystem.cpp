@@ -26,6 +26,29 @@ TradeResult TradeSystem::fail(TradeError c, const std::string& m,
     return r;
 }
 
+int TradeSystem::buyUnitPrice(const GameContext& ctx, const std::string& goodsId) const {
+    int unit = ctx.market->buyPrice(ctx.locationId, goodsId);
+    if (goodsId == "kaoyan_notes" && ctx.flags->has("senior_notes"))
+        unit = std::max(1, static_cast<int>(unit * cfg_.balance().kaoyanDiscount));
+    return unit;
+}
+
+int TradeSystem::bulkUnitPrice(int unit) const {
+    return std::max(1, static_cast<int>(unit * cfg_.balance().bulkDiscountRate));
+}
+
+int TradeSystem::maxBuyQuantity(const GameContext& ctx, const std::string& goodsId) const {
+    const GoodsDef* goods = cfg_.goods(goodsId);
+    if (!goods) return 0;
+    const int unit = buyUnitPrice(ctx, goodsId);
+    const int cash = std::max(0, ctx.player->wallet().get());
+    const int cap = std::min(ctx.market->quotaLeft(ctx.locationId, goodsId),
+                             ctx.player->inventory().freeSlots() / goods->slots);
+    const int maxBulk = std::min(cap, cash / bulkUnitPrice(unit));
+    if (maxBulk >= cfg_.balance().bulkDiscountMinQty) return maxBulk;
+    return std::min(cap, cash / unit);
+}
+
 TradeResult TradeSystem::buy(GameContext& ctx, const std::string& goodsId, int qty) const {
     const GoodsDef* g = cfg_.goods(goodsId);
     if (!g) return fail(TradeError::UnknownGoods, "没有这种商品: " + goodsId);
@@ -39,48 +62,32 @@ TradeResult TradeSystem::buy(GameContext& ctx, const std::string& goodsId, int q
         return fail(TradeError::WrongLocation,
                     "「" + g->name + "」在" + (loc ? loc->name : ctx.locationId) + "没有卖");
 
-    // 2) 报价（社交线折扣保留）
-    int unit = ctx.market->buyPrice(ctx.locationId, goodsId);
-    if (goodsId == "kaoyan_notes" && ctx.flags->has("senior_notes"))
-        unit = std::max(1, static_cast<int>(unit * cfg_.balance().kaoyanDiscount));
-
-    // 3) 三个上限：限购 / 容量 / 现金
-    const int quota   = ctx.market->quotaLeft(ctx.locationId, goodsId);
-    const int fit     = ctx.player->inventory().freeSlots() / g->slots;
-    const int afford  = unit > 0 ? ctx.player->wallet().get() / unit : 0;
-    const int maxQty  = std::min({quota, fit, afford});
-
-    // 4) 一件都买不了：说清是哪条卡住
-    if (maxQty <= 0) {
-        if (quota <= 0)
+    const int unit = buyUnitPrice(ctx, goodsId);
+    const int unitFinal = qty >= cfg_.balance().bulkDiscountMinQty ? bulkUnitPrice(unit) : unit;
+    const int stock = ctx.market->stockLeft(ctx.locationId, goodsId);
+    const int quota = ctx.market->quotaLeft(ctx.locationId, goodsId);
+    const int fit = ctx.player->inventory().freeSlots() / g->slots;
+    const int maxQty = maxBuyQuantity(ctx, goodsId);
+    if (qty > maxQty || qty > ctx.player->wallet().get() / unitFinal) {
+        if (quota == maxQty) {
+            const std::string why = stock == 0 ? "当前售罄，明天再看看" :
+                                    stock == quota ? "可用库存不足" : "超过今日剩余限购";
             return fail(TradeError::QuotaExceeded,
-                        "「" + g->name + "」今天在这里的限购额度已用完，明天再来", 0, unit);
-        if (fit <= 0)
-            return fail(TradeError::NotEnoughSlot, "背包塞不下了，先卖点东西吧", 0, unit);
-        return fail(TradeError::NotEnoughCash, "现金不够，先打工或者卖货吧", 0, unit);
+                        why + "，最多可买 " + std::to_string(maxQty) + " 件", maxQty, unitFinal);
+        }
+        if (fit == maxQty)
+            return fail(TradeError::NotEnoughSlot,
+                        "背包空间不足，最多可买 " + std::to_string(maxQty) + " 件", maxQty, unitFinal);
+        return fail(TradeError::NotEnoughCash,
+                    "现金不足，最多可买 " + std::to_string(maxQty) + " 件", maxQty, unitFinal);
     }
 
-    // 5) 买不到请求的数量：拒绝（不再静默减量）
-    if (qty > maxQty) {
-        const bool byQuota = (quota == maxQty);
-        const bool bySlot  = (!byQuota && fit == maxQty);
-        const TradeError code = byQuota ? TradeError::QuotaExceeded
-                              : bySlot  ? TradeError::NotEnoughSlot
-                                        : TradeError::NotEnoughCash;
-        const char* why = byQuota ? "限购只剩 " : bySlot ? "背包只放得下 " : "现金只够买 ";
-        return fail(code, std::string("最多可买 ") + std::to_string(maxQty) + " 件（" +
-                          why + std::to_string(maxQty) + "）", maxQty, unit);
-    }
-
-    // 6) 成交（跑一趟市场：1 小时；R1：大宗交易折扣 —— 单次 ≥ 阈值件议价 95 折）
-    int unitFinal = unit;
-    if (qty >= cfg_.balance().bulkDiscountMinQty)
-        unitFinal = std::max(1, static_cast<int>(unit * cfg_.balance().bulkDiscountRate));
+    if (!ctx.market->consumeQuota(ctx.locationId, goodsId, qty))
+        return fail(TradeError::QuotaExceeded, "可买量已变化，请刷新市场");
     const int total = unitFinal * qty;
     ctx.player->wallet().spend(total);
     ctx.player->addIncomeMarketBuy(total); // R10：市场买入支出
     ctx.player->inventory().add(goodsId, qty, static_cast<double>(unitFinal), g->slots);
-    ctx.market->consumeQuota(ctx.locationId, goodsId, qty);
     passMarketHour(ctx);
     ctx.bus.publish(TradeCompletedEvent{goodsId, qty, total, true});
 
@@ -88,7 +95,7 @@ TradeResult TradeSystem::buy(GameContext& ctx, const std::string& goodsId, int q
     r.ok = true;
     r.msg = "买入「" + g->name + "」x" + std::to_string(qty) +
             "，支出 ¥" + std::to_string(total) +
-            (unitFinal < unit ? "（大宗折扣 95 折）" : "");
+            (unitFinal < unit ? "（含大宗折扣）" : "");
     r.amount = total;
     r.unitPrice = unitFinal;
     r.maxQty = qty;          // 成功时也填，UI 可以统一显示

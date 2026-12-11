@@ -1,0 +1,17 @@
+{
+  "rumorAccuracy": 0.85,
+  "trendAmp": 0.3,
+  "noiseAmp": 0.15,
+  "seasonAmp": 0.35,
+  "umbrellaRainFactor": 1.8,
+  "minPrice": 1,
+  "maxPrice": 999999,
+  "maxDailyChange": 0.15,
+  "maxWeeklyChange": 0.3,
+  "maxShockMultiplier": 3.0,
+  "maxShockDays": 30,
+  "dailySpecialDiscount": 0.75,
+  "rumorCost": 30,
+  "dailyStockReplenishRatio": 0.2,
+  "stockCapacityMultiplier": 3.0
+}
