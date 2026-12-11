@@ -1,0 +1,92 @@
+classDiagram
+    class ISaveable {
+        <<interface>>
+        +toJson() Json
+        +fromJson(Json) void
+    }
+    class ITimeListener {
+        <<interface>>
+        +onDayTick() void
+        +onWeekStart() void
+    }
+    class IPriceModel {
+        <<interface>>
+        +price(PriceContext) double
+    }
+    class BasePriceModel
+    class PriceDecorator {
+        <<abstract>>
+        #inner_ unique_ptr~IPriceModel~
+        #factor(PriceContext) double
+    }
+    class SeasonDecorator
+    class TrendDecorator
+    class EventShockDecorator
+    class NoiseDecorator
+    class ClampDecorator
+    class Market {
+        +listAt(locationId) vector~Listing~
+        +buyPrice(locationId, goodsId) int
+        +sellPrice(locationId, goodsId) int
+        +quotaLeft(locationId, goodsId) int
+        +stockLeft(locationId, goodsId) int
+        +consumeQuota(locationId, goodsId, quantity) bool
+        +applyShock(goodsId, multiplier, days) void
+        +onDayTick() void
+        +onWeekStart() void
+        +rollRumor(source) void
+        +toJson() Json
+        +fromJson(Json) void
+    }
+    class Goods
+    class GoodsDatabase {
+        +find(id) Goods
+        +all() vector~Goods~
+        +byCategory(category) vector~Goods~
+        +availableAt(locationId) vector~Goods~
+        +validate(reason) bool
+    }
+    class Location
+    class LocationGraph {
+        +location(id) Location
+        +neighbors(id) vector~RouteEdge~
+        +shortestPath(from, to) RoutePath
+    }
+    class TravelSystem {
+        +quote(from, to) RoutePath
+        +canTravel(from, to) bool
+        +describe(route) string
+    }
+    class Rumor {
+        +goodsId string
+        +expectedUp bool
+        +accuracy double
+        +createdWeek int
+        +expiresWeek int
+        +text() string
+    }
+    class NewsSystem {
+        +rollRumor(currentWeek, source) Rumor
+        +influenceTrend(goodsId, trend, amplitude, targetWeek) double
+        +consumePending() void
+    }
+
+    ISaveable <|.. Market
+    ITimeListener <|.. Market
+    IPriceModel <|.. BasePriceModel
+    IPriceModel <|.. PriceDecorator
+    PriceDecorator <|-- SeasonDecorator
+    PriceDecorator <|-- TrendDecorator
+    PriceDecorator <|-- EventShockDecorator
+    PriceDecorator <|-- NoiseDecorator
+    PriceDecorator <|-- ClampDecorator
+    Market o-- IPriceModel : price chain
+    Market *-- NewsSystem
+    NewsSystem o-- Rumor
+    GoodsDatabase ..> Goods
+    GoodsDatabase ..> ConfigManager
+    Goods ..> GoodsDef
+    Location ..> LocationDef
+    LocationGraph ..> Location
+    LocationGraph ..> ConfigManager
+    TravelSystem --> LocationGraph

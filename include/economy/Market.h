@@ -1,26 +1,37 @@
 #pragma once
-// ============================================================
-// [economy/Market] 市场与行情（组员 B 主责；A 集成最小版）
-// 职责：每个地点每种商品的买价/卖价、周趋势、日噪声、事件冲击、
-//       每周限购、情报（rumor）。实现 ISaveable + ITimeListener。
-// 价格计算委托 IPriceModel 装饰器链（策略+装饰器模式）。
-// ============================================================
-#include <map>
-#include <string>
-#include <vector>
 
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 #include "core/ConfigDefs.h"
 #include "core/ISaveable.h"
 #include "core/ITimeListener.h"
+#include "economy/NewsSystem.h"
 
 class Random;
 class IPriceModel;
 class ConfigManager;
 
+// 市场行情：每个地点×商品维护趋势/价格/限购/事件冲击，价格由 IPriceModel 装饰器链计算。
+struct MarketSettings {
+    double minPrice = 1.0;
+    double maxPrice = 999999.0;
+    double maxDailyChange = 0.15;
+    double maxWeeklyChange = 0.30;
+    double maxShockMultiplier = 3.0;
+    double dailySpecialDiscount = 0.75;
+    int maxShockDays = 30;
+    int rumorCost = 30;
+    double dailyStockReplenishRatio = 0.20;
+    double stockCapacityMultiplier = 3.0;
+};
+
 class Market : public ISaveable, public ITimeListener {
 public:
-    Market(const ConfigManager& cfg, Random& rng);
-    ~Market();
+    Market(const ConfigManager& config, Random& random);
+    ~Market() override;
     Market(const Market&) = delete;
     Market& operator=(const Market&) = delete;
 
@@ -28,77 +39,71 @@ public:
         const GoodsDef* goods = nullptr;
         int buyPrice = 0;
         int sellPrice = 0;
-        int quotaLeft = 0;   // 本周在该地点剩余限购
-        bool canBuy = false; // 该地点是否有售
+        int quotaLeft = 0;
+        bool canBuy = false;
+        int stockLeft = 0;
     };
 
-    // 某地点的可交易清单（全部商品都列：可买/只能卖一目了然）
-    std::vector<Listing> listAt(const std::string& locId) const;
+    std::vector<Listing> listAt(const std::string& locationId) const;
+    int buyPrice(const std::string& locationId, const std::string& goodsId) const;
+    int sellPrice(const std::string& locationId, const std::string& goodsId) const;
+    int quotaLeft(const std::string& locationId, const std::string& goodsId) const;
+    int stockLeft(const std::string& locationId, const std::string& goodsId) const;
+    int stockCapacity(const std::string& locationId, const std::string& goodsId) const;
+    // 成交时调用：同时扣减该地点的每日限购额度和市场库存。
+    bool consumeQuota(const std::string& locationId, const std::string& goodsId, int quantity);
 
-    int buyPrice(const std::string& locId, const std::string& goodsId) const;
-    int sellPrice(const std::string& locId, const std::string& goodsId) const;
+    // 事件系统调用：对商品施加限时价格冲击，mult 会在实现中被安全钳制。
+    void applyShock(const std::string& goodsId, double multiplier, int days);
+    const char* trendArrow(const std::string& locationId, const std::string& goodsId) const;
+    double trendValue(const std::string& locationId, const std::string& goodsId) const;
 
-    int quotaLeft(const std::string& locId, const std::string& goodsId) const;
-    bool consumeQuota(const std::string& locId, const std::string& goodsId, int qty);
-
-    // 事件冲击（EventShockEffect 调用）
-    void applyShock(const std::string& goodsId, double mult, int days);
-
-    // 趋势箭头（UI 用）：▲ ▼ ─
-    const char* trendArrow(const std::string& locId, const std::string& goodsId) const;
-
-    // 天气（v2）：雨天雨伞价格上浮（由 GameContext 每天调用）
+    // weather == 1 表示雨天，其余值按非雨天处理。
     void applyWeather(int weather);
-    double rainFactor() const { return rainFactor_; }
+    double rainFactor() const noexcept { return rainFactor_; }
 
-    // 每日特惠（v2）：随机"地点×商品"当日买卖 75 折
-    bool hasSpecial() const { return !specialGoods_.empty(); }
-    const std::string& specialGoods() const { return specialGoods_; }
-    const std::string& specialLoc() const { return specialLoc_; }
-    bool isSpecial(const std::string& locId, const std::string& goodsId) const;
+    // 当日一个地点×商品组合按 dailySpecialDiscount 折扣；下一次 onDayTick 时重新抽取。
+    bool hasSpecial() const noexcept { return !specialGoods_.empty(); }
+    const std::string& specialGoods() const noexcept { return specialGoods_; }
+    const std::string& specialLoc() const noexcept { return specialLoc_; }
+    bool isSpecial(const std::string& locationId, const std::string& goodsId) const;
 
-    // ---- ITimeListener ----
-    void onDayTick() override;   // 噪声重摇 + 冲击衰减 + 限购重置（每次到访=1天）
-    void onWeekStart() override; // 周趋势刷新（消化上周情报）
+    // ITimeListener：一天推进时刷新噪声/冲击/限购；新周开始刷新趋势。
+    void onDayTick() override;
+    void onWeekStart() override;
+    void syncWeek(int week) noexcept { week_ = week > 0 ? week : 1; }
 
-    // 周开始后调用：为新的一周设定当前周数（季节因子需要）
-    void syncWeek(int week) { week_ = week; }
+    // 每周生成一条免费室友情报；额外情报的费用/行动点由 C 模块扣除后调用。
+    void rollRumor(const std::string& source = "室友");
+    int rumorCost() const noexcept { return settings_.rumorCost; }
+    const std::vector<std::string>& rumorTexts() const noexcept { return news_.texts(); }
+    const NewsSystem& news() const noexcept { return news_; }
 
-    // 摇一条下周情报（周结算时调用）；文本用 rumorTexts() 取
-    void rollRumor();
-    const std::vector<std::string>& rumorTexts() const { return rumorTexts_; }
-
-    // ---- ISaveable ----
     Json toJson() const override;
-    void fromJson(const Json& j) override;
+    void fromJson(const Json& value) override;
 
 private:
-    struct RumorSpec {
-        std::string goodsId;
-        bool up = true;
-    };
-
-    double midPrice(const std::string& locId, const std::string& goodsId) const;
-    double trendOf(const std::string& locId, const std::string& goodsId) const;
+    double midPrice(const std::string& locationId, const std::string& goodsId) const;
+    double trendOf(const std::string& locationId, const std::string& goodsId) const;
     double noiseOf(const std::string& goodsId) const;
     double shockOf(const std::string& goodsId) const;
     void resetQuotas();
-    void rollDailySpecial(); // 每日特惠：随机"地点×商品"组合
+    void resetStock();
+    void replenishStock();
+    void rollDailySpecial();
 
     const ConfigManager& cfg_;
     Random& rng_;
-    std::unique_ptr<IPriceModel> chain_; // 价格因子链（策略+装饰器）
+    MarketSettings settings_;
+    std::unique_ptr<IPriceModel> chain_;
+    NewsSystem news_;
     int week_ = 1;
-    double rainFactor_ = 1.0;  // 雨天雨伞价格系数（1.0 = 无影响）
-    std::string specialGoods_; // 每日特惠商品（空 = 无）
-    std::string specialLoc_;   // 每日特惠地点
-
-    std::map<std::string, std::map<std::string, double>> trend_; // loc→goods→trend
-    std::map<std::string, double> noiseMult_;                    // goods→乘数
-    std::map<std::string, std::pair<double, int>> shock_;        // goods→{乘数,剩余天数}
-    std::map<std::string, std::map<std::string, int>> quota_;    // loc→goods→剩余限购
-
-    RumorSpec pendingRumor_;            // 对"下一周"的情报
-    bool hasRumor_ = false;
-    std::vector<std::string> rumorTexts_;
+    double rainFactor_ = 1.0;
+    std::string specialGoods_;
+    std::string specialLoc_;
+    std::map<std::string, std::map<std::string, double>> trend_;
+    std::map<std::string, double> noiseMult_;
+    std::map<std::string, std::pair<double, int>> shock_;
+    std::map<std::string, std::map<std::string, int>> quota_;
+    std::map<std::string, std::map<std::string, int>> stock_;
 };
