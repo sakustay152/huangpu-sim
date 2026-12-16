@@ -13,8 +13,28 @@
 
 EventScheduler::EventScheduler(const ConfigManager& cfg, Random& rng) : cfg_(cfg), rng_(rng) {}
 
+EventScheduler::~EventScheduler() = default;
+
 void EventScheduler::buildFromConfig() {
     all_ = EventFactory::buildAll(cfg_);
+
+    // 组装 NPC 剧情线：同一位 NPC 的多段剧情收进一条 StoryArc，按门槛升序
+    arcs_.clear();
+    std::map<std::string, std::size_t> arcIndex;
+    for (const auto& npc : cfg_.npcs()) {
+        arcIndex[npc.id] = arcs_.size();
+        arcs_.emplace_back(npc.id, npc.name);
+    }
+    for (const auto& ev : all_) {
+        auto* n = dynamic_cast<const NpcEvent*>(ev.get());
+        if (!n) continue;
+        auto it = arcIndex.find(n->npcId);
+        if (it != arcIndex.end()) arcs_[it->second].addStage(*n);
+    }
+    arcs_.erase(std::remove_if(arcs_.begin(), arcs_.end(),
+                               [](const StoryArc& a) { return a.empty(); }),
+                arcs_.end());
+
     cooldown_.clear();
     scheduled_.clear();
 }
@@ -50,6 +70,23 @@ const GameEvent* EventScheduler::rollRandom(const GameContext& ctx) {
         if (roll <= 0) return candidates[i];
     }
     return candidates.back();
+}
+
+const GameEvent* EventScheduler::rollNpc(const GameContext& ctx) {
+    // 每条 StoryArc 给出"当前可触发的下一段"，再在所有线中取门槛最低者
+    // （保证"先寒暄、后交心"）。注意：原实现只在 rollRandom 里筛选 RandomEvent，
+    // FixedEvent 走 fixedForWeek，NpcEvent 没有任何通路 → 三条 NPC 线永不触发。
+    const GameEvent* best = nullptr;
+    int bestGate = 0;
+    for (const auto& arc : arcs_) {
+        auto stage = arc.next(ctx); // canTrigger 内含好感门槛/事件条件/once
+        if (!stage) continue;
+        if (!best || stage->gate < bestGate) {
+            best = stage->event;
+            bestGate = stage->gate;
+        }
+    }
+    return best;
 }
 
 void EventScheduler::markTriggered(const GameEvent& ev) {

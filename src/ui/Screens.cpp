@@ -45,7 +45,7 @@ void TitleScreen::draw() {
     header("《黄埔江上又一人》 · 校园浮生录");
     line();
     line(console::paint("     别人向东追日出，你向西赶日落。", console::CYAN));
-    line("     —— 一个上海书大学生的十二周。");
+    line("     —— 一个上海大学学生的十八周。");
     line();
     line("[1] 新学期开始    [2] 读取存档    [3] 玩法说明    [0] 退出");
     line();

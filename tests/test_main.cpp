@@ -21,7 +21,9 @@
 #include "core/Session.h"
 #include "core/WeekSettlement.h"
 #include "economy/Market.h"
+#include "events/Effect.h"
 #include "events/EndingJudge.h"
+#include "events/EventScheduler.h"
 #include "events/GameEvent.h"
 #include "player/GoalTracker.h"
 #include "player/Inventory.h"
@@ -34,8 +36,10 @@
 #include "simulate/SimulationRunner.h"
 #include "stock/StockSystem.h"
 #include "story/NpcSystem.h"
+#include "story/StoryArc.h"
 #include "story/StoryFlags.h"
 #include "time/TimeSystem.h"
+#include "util/JsonUtil.h"
 
 namespace {
 int g_failed = 0;
@@ -213,6 +217,64 @@ int main(int argc, char** argv) {
             e1.flags->set("club_member");
             e1.player->wallet().add(60000);
             check(std::string(EndingJudge::judge(e1)->id) == "partner", "社团线+学姐 85 → 校园合伙人");
+
+        // ---------- 8b. D 模块：NPC 剧情线 / 上大元素 / 新结局 ----------
+        std::cout << "\n== D 模块：NPC 剧情线与上大元素 ==\n";
+        {
+            GameContext ev(cfg, rng, bus);
+            ev.initNewGame();
+            const auto& arcs = ev.events->arcs();
+            bool arcOk = arcs.size() == 3;
+            bool ascOk = true;
+            for (const auto& arc : arcs) {
+                if (arc.stageCount() != 2) arcOk = false;
+                if (arc.stages().size() == 2 && arc.stages()[0].gate >= arc.stages()[1].gate)
+                    ascOk = false;
+            }
+            check(arcOk, "StoryArc：3 位 NPC 各 2 段剧情");
+            check(ascOk, "StoryArc：段位按好感门槛升序（先寒暄后交心）");
+
+            ev.locationId = "dorm";
+            ev.npcs->addAffinity("roommate", 50);
+            const GameEvent* bro = ev.events->rollNpc(ev);
+            check(bro && bro->id == "bro_talk", "NPC 线可触发：室友 50 + 宿舍 → 深夜卧谈");
+            if (bro) Session::applyChoice(ev, *bro, 0);
+            check(ev.events->rollNpc(ev) == nullptr, "NPC 线 once：触发后不再重复");
+
+            bool hasChrys = false, hasPond = false, hasMetro = false, hasNpc2 = false;
+            std::string shuText;
+            for (const auto& j : cfg.rawEvents()) {
+                std::string id = ju::getOr<std::string>(j, "id", "");
+                if (id == "w11_chrysanthemum") hasChrys = true;
+                if (id == "pond_walk") hasPond = true;
+                if (id == "metro_last") hasMetro = true;
+                if (id == "bro_plan" || id == "senior_exam" || id == "xuejie_stall") hasNpc2 = true;
+                shuText += ju::getOr<std::string>(j, "text", "");
+            }
+            check(hasChrys && hasPond && hasMetro && hasNpc2,
+                  "新内容：菊文化节固定节点 + 泮池/末班车随机 + NPC 第二段");
+            check(shuText.find("上海大学") != std::string::npos &&
+                  shuText.find("泮池") != std::string::npos &&
+                  shuText.find("钱伟长图书馆") != std::string::npos &&
+                  shuText.find("上大路 99 号") != std::string::npos &&
+                  shuText.find("7 号线上大路站") != std::string::npos,
+                  "上大元素：上海大学/泮池/钱伟长图书馆/上大路 99 号/7 号线上大路站 出现在事件文本");
+
+            auto st = EffectFactory::create(Json{{"type", "stamina"}, {"delta", -10}});
+            int beforeStamina = ev.player->energy().get();
+            st->apply(ev);
+            check(ev.player->energy().get() == beforeStamina - 10, "stamina 效果：体力 -10");
+
+            GameContext sc(cfg, rng, bus);
+            sc.initNewGame();
+            sc.player->wallet().add(60000);
+            sc.player->addStudy(50); // 40 -> 90
+            check(std::string(EndingJudge::judge(sc)->id) == "scholar",
+                  "学术结局：平时分 90 + 资产达标 → 钱伟长图书馆的第四个秋天");
+            sc.flags->set("failed");
+            check(std::string(EndingJudge::judge(sc)->id) == "beyond",
+                  "挂科后学术线与站稳脚跟同时关闭 → 账单之外");
+        }
 
         // ---------- 9. 模拟器不变量（抽样 30 局） ----------
         std::cout << "\n== Simulation 不变量 ==\n";

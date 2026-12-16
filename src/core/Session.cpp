@@ -55,6 +55,12 @@ ActionOutcome Session::runAction(GameContext& ctx, const ICommand& cmd) {
     }
     if (ctx.time->week() != weekBefore) out.weekAdvanced = true;
 
+    if (out.weekAdvanced || out.fainted || ctx.time->isSemesterOver()) return out;
+    // 剧情节点优先：NPC 小线在好感门槛 + 条件达成后立刻触发（once 保证一局一次）
+    if (const GameEvent* ev = ctx.events->rollNpc(ctx)) {
+        out.event = ev;
+        return out;
+    }
     // 概率摇随机事件（数据驱动，分工 8.2）
     if (ctx.rng.chance(ctx.config.balance().eventChance)) {
         if (const GameEvent* ev = ctx.events->rollRandom(ctx)) out.event = ev;
@@ -64,6 +70,7 @@ ActionOutcome Session::runAction(GameContext& ctx, const ICommand& cmd) {
 
 std::string Session::applyChoice(GameContext& ctx, const GameEvent& ev, int choiceIdx) {
     if (ev.choices.empty()) return "";
+    if (ev.once && ctx.flags->has("evt_done_" + ev.id)) return "这件事已经有了结果。";
     if (choiceIdx < 0 || choiceIdx >= static_cast<int>(ev.choices.size())) choiceIdx = 0;
     const auto& choice = ev.choices[static_cast<std::size_t>(choiceIdx)];
 

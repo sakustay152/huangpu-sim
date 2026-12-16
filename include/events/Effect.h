@@ -84,6 +84,15 @@ private:
     int delta_;
 };
 
+// 体力变动（熬夜/跑腿类事件；使用玩家现有体力系统）
+class StaminaEffect : public IEffect {
+public:
+    explicit StaminaEffect(int delta) : delta_(delta) {}
+    std::string apply(GameContext& ctx) const override;
+private:
+    int delta_;
+};
+
 // 延迟效果（例：借室友 500，3 周后还 600）
 class ScheduledEffect : public IEffect {
 public:
