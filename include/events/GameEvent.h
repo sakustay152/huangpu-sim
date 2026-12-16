@@ -31,6 +31,7 @@ public:
     std::vector<std::unique_ptr<ICondition>> conditions;
     bool once = false; // 一次性事件（触发过就不再触发）
 
+    ~GameEvent() override; // 定义在 .cpp：holds unique_ptr<ICondition/IEffect> incomplete types
     bool canTrigger(const GameContext& ctx) const override;
     void apply(GameContext& ctx) const override; // 默认取第一个选项（headless 兜底）
 

@@ -7,6 +7,8 @@
 #include "story/StoryFlags.h"
 #include "time/TimeSystem.h"
 
+GameEvent::~GameEvent() = default;
+
 bool GameEvent::canTrigger(const GameContext& ctx) const {
     if (once && ctx.flags->has("evt_done_" + id)) return false;
     for (const auto& c : conditions)

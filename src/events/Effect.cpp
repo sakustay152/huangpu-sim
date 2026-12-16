@@ -17,7 +17,6 @@
 #include "util/JsonUtil.h"
 
 std::string MoneyEffect::apply(GameContext& ctx) const {
-    const ConfigManager& cfg = ctx.config;
     if (amount_ >= 0) {
         ctx.player->wallet().add(amount_);
         return "现金 +" + std::to_string(amount_);
@@ -94,6 +93,17 @@ std::string StudyEffect::apply(GameContext& ctx) const {
            "（当前 " + std::to_string(ctx.player->studyScore()) + "）";
 }
 
+std::string StaminaEffect::apply(GameContext& ctx) const {
+    auto& energy = ctx.player->energy();
+    const int before = energy.get();
+    if (delta_ >= 0) energy.add(delta_);
+    else energy.spend(delta_ < -before ? before : -delta_);
+    // 快满时只显示实际恢复的点数，体力不足时最多扣到零。
+    const int change = energy.get() - before;
+    return std::string("体力 ") + (change > 0 ? "+" : "") + std::to_string(change) +
+           "（当前 " + std::to_string(energy.get()) + "）";
+}
+
 std::string ScheduledEffect::apply(GameContext& ctx) const {
     int due = ctx.time->week() + weeks_;
     ctx.events->scheduleEffect(due, effectJson_);
@@ -141,6 +151,8 @@ std::unique_ptr<IEffect> EffectFactory::create(const Json& j) {
                                             ju::getOr(j, "qty", 1));
     if (type == "study")
         return std::make_unique<StudyEffect>(ju::getOr(j, "delta", 0));
+    if (type == "stamina")
+        return std::make_unique<StaminaEffect>(ju::getOr(j, "delta", 0));
     if (type == "scheduled")
         return std::make_unique<ScheduledEffect>(ju::getOr(j, "weeks", 1), j.value("effect", Json::object()));
     if (type == "if") {

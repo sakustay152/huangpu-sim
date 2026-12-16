@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/ISaveable.h"
+#include "story/StoryArc.h"
 #include "util/Json.h"
 
 class ConfigManager;
@@ -21,6 +22,7 @@ class Random;
 class EventScheduler : public ISaveable {
 public:
     EventScheduler(const ConfigManager& cfg, Random& rng);
+    ~EventScheduler(); // out-of-line：unique_ptr<GameEvent> 需要完整类型
 
     // 从 events.json 构建全部事件（启动时调用一次；解析失败抛异常）
     void buildFromConfig();
@@ -30,6 +32,13 @@ public:
 
     // 行动后摇一个随机事件；没有合格候选返回 nullptr
     const GameEvent* rollRandom(const GameContext& ctx);
+
+    // NPC 剧情节点：好感门槛 + 事件条件满足即触发（优先于随机事件）；
+    // 同一 NPC 多段剧情由 StoryArc 按门槛升序给出。
+    const GameEvent* rollNpc(const GameContext& ctx);
+
+    // 剧情线（供调试/测试：每位 NPC 有几段、门槛各是多少）
+    const std::vector<StoryArc>& arcs() const { return arcs_; }
 
     // 事件被选择后登记冷却（随机事件）
     void markTriggered(const GameEvent& ev);
@@ -47,7 +56,8 @@ public:
 private:
     const ConfigManager& cfg_;
     Random& rng_;
-    std::vector<std::unique_ptr<GameEvent>> all_;
+    std::vector<std::unique_ptr<GameEvent>> all_; // 全部事件（多态持有）
+    std::vector<StoryArc> arcs_;                  // 每位 NPC 一条剧情线
     std::map<std::string, int> cooldown_;          // 事件 id → 剩余冷却周
     std::vector<std::pair<int, Json>> scheduled_;  // 到期周 → 效果 JSON
 };
