@@ -16,6 +16,14 @@ bool WeekBetween::test(const GameContext& ctx) const {
     return w >= min_ && w <= max_;
 }
 
+bool HourAtLeast::test(const GameContext& ctx) const {
+    return ctx.time->hour() >= hour_;
+}
+
+bool IsRaining::test(const GameContext& ctx) const {
+    return ctx.time->weather() == 1;
+}
+
 bool LocationIs::test(const GameContext& ctx) const {
     return ctx.locationId == locId_;
 }
@@ -59,6 +67,13 @@ std::unique_ptr<ICondition> ConditionFactory::create(const Json& j) {
     std::string type = ju::getOr<std::string>(j, "type", "");
     if (type == "weekBetween")
         return std::make_unique<WeekBetween>(ju::getOr(j, "min", 1), ju::getOr(j, "max", 12));
+    if (type == "hourAtLeast") {
+        int hour = ju::getOr(j, "value", -1);
+        if (hour < 0 || hour >= TimeSystem::kCurfewHour)
+            throw std::runtime_error("hourAtLeast 需要 0 到 25 的 value");
+        return std::make_unique<HourAtLeast>(hour);
+    }
+    if (type == "isRaining") return std::make_unique<IsRaining>();
     if (type == "locationIs")
         return std::make_unique<LocationIs>(ju::getOr<std::string>(j, "location", ""));
     if (type == "minMoney")

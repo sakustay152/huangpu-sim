@@ -40,25 +40,16 @@ std::string AffinityEffect::apply(GameContext& ctx) const {
     int before = ctx.npcs->affinity(npcId_);
     ctx.npcs->addAffinity(npcId_, delta_);
     int after = ctx.npcs->affinity(npcId_);
-    std::string msg = n->name + " 好感 " + (delta_ >= 0 ? "+" : "") + std::to_string(delta_) +
+    std::string msg = n->name + " 好感 " + (after >= before ? "+" : "") + std::to_string(after - before) +
                       "（" + std::to_string(before) + "→" + std::to_string(after) + "）";
     // 跨过解锁门槛时给出提示（分工 3.5 社交线回报）
-    for (int gate : {30, 60, 80}) {
-        if (before < gate && after >= gate) {
-            msg += "｜解锁新渠道！";
-            if (npcId_ == "roommate" && gate == 30) msg += "（室友每周多给一条二手货情报）";
-            if (npcId_ == "senior" && gate == 30) msg += "（学长介绍打工，日薪 +20%）";
-            if (npcId_ == "senior" && gate == 60) msg += "（考研资料进货价 9 折）";
-            if (npcId_ == "xuejie" && gate == 30) msg += "（学姐带你进活动圈子）";
-            if (npcId_ == "xuejie" && gate == 60) msg += "（演出内部票渠道开通）";
-        }
-    }
+    msg += NpcSystem::unlockHint(npcId_, before, after);
     return msg;
 }
 
 std::string FlagEffect::apply(GameContext& ctx) const {
     ctx.flags->set(flag_);
-    return "获得剧情标记：" + flag_;
+    return message_.empty() ? "获得剧情标记：" + flag_ : message_;
 }
 
 std::string PriceShockEffect::apply(GameContext& ctx) const {
@@ -141,7 +132,8 @@ std::unique_ptr<IEffect> EffectFactory::create(const Json& j) {
         return std::make_unique<AffinityEffect>(ju::getOr<std::string>(j, "npc", ""),
                                                 ju::getOr(j, "delta", 0));
     if (type == "flag")
-        return std::make_unique<FlagEffect>(ju::getOr<std::string>(j, "flag", ""));
+        return std::make_unique<FlagEffect>(ju::getOr<std::string>(j, "flag", ""),
+                                            ju::getOr<std::string>(j, "message", ""));
     if (type == "priceShock")
         return std::make_unique<PriceShockEffect>(ju::getOr<std::string>(j, "goods", ""),
                                                   ju::getOr(j, "mult", 1.0),

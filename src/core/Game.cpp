@@ -98,6 +98,14 @@ bool Game::loadGame(int slot, std::string& err) {
         pendingDialogs_.clear();
         endingPending_ = false;
         chosenEnding_ = nullptr;
+        // 周结算先写自动档，再显示新周固定事件。恢复未选的节点，手动档不补播。
+        if (ctx_->storyEnded()) {
+            chosenEnding_ = EndingJudge::judge(*ctx_);
+            endingPending_ = true;
+        } else if (slot == SaveManager::kAutoSlot) {
+            for (const auto* ev : ctx_->events->fixedForWeek(ctx_->time->week(), *ctx_))
+                queueEventDialog(ev);
+        }
         return true;
     } catch (const std::exception& e) {
         err = std::string("读档失败: ") + e.what();
@@ -135,7 +143,7 @@ void Game::performAction(std::unique_ptr<ICommand> cmd) {
     for (const auto& name : c->checkAchievements())
         c->lastFeedback += "\n🏆 成就解锁：" + name;
     // 跨越周日 → 自动进入周结算
-    if (out.weekAdvanced && !c->time->isSemesterOver()) {
+    if (out.weekAdvanced) {
         requestEndWeek();
     }
 }
@@ -144,8 +152,8 @@ void Game::performAction(std::unique_ptr<ICommand> cmd) {
 void Game::checkBankruptcy() {
     GameContext* c = ctx_.get();
     if (!c || endingPending_ || chosenEnding_) return;
-    if (c->flags->has("bankrupt") && !c->time->isSemesterOver()) {
-        chosenEnding_ = EndingJudge::judge(*c); // priority=0 的破产结局优先生效
+    if (!c->time->isSemesterOver() && c->storyEnded()) {
+        chosenEnding_ = EndingJudge::judge(*c);
         EndingDecidedEvent e{chosenEnding_->id, chosenEnding_->title};
         bus().publish(e);
         endingPending_ = true;
@@ -192,19 +200,8 @@ void Game::requestEndWeek() {
     std::string err;
     saveGame(SaveManager::kAutoSlot, err);
 
-    if (c->flags->has("bankrupt")) {
-        // 本周爆仓欠债超过破产线：先看结算报告，关闭后直接进破产结局
-        chosenEnding_ = EndingJudge::judge(*c);
-        bus().publish(EndingDecidedEvent{chosenEnding_->id, chosenEnding_->title});
-        endingPending_ = true;
-        queueWeeklyReport();
-        return;
-    }
-
     queueWeeklyReport(); // 周报最先弹出
-    std::cerr << "[dbg] requestEndWeek: queued report, pending=" << pendingDialogs_.size()
-              << " week=" << c->time->week() << std::endl;
-    if (c->time->isSemesterOver()) {
+    if (c->storyEnded()) {
         chosenEnding_ = EndingJudge::judge(*c);
         bus().publish(EndingDecidedEvent{chosenEnding_->id, chosenEnding_->title});
         endingPending_ = true;

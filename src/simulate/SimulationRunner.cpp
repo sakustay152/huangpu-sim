@@ -51,7 +51,7 @@ SimGameResult SimulationRunner::runOne(const std::string& strategyName, std::uin
             stall = 0;
         }
         minMoney = std::min(minMoney, ctx.player->wallet().get());
-        if (ctx.flags->has("bankrupt")) break; // 炒股爆仓破产（Bot 不炒股，防御性检查）
+        if (ctx.flags->has("bankrupt") || ctx.flags->has("sudden_death")) break; // 炒股爆仓破产（Bot 不炒股，防御性检查）
         if (ctx.time->week() != lastWeek) {    // 周翻转 → 周结算 + 新周固定节点
             lastWeek = ctx.time->week();
             WeekSettlement settle(ctx);
@@ -104,8 +104,8 @@ void SimulationRunner::printSummary(const std::vector<SimGameResult>& results) {
     std::map<std::string, std::vector<const SimGameResult*>> byStrategy;
     for (const auto& r : results) byStrategy[r.strategy].push_back(&r);
 
-    std::cout << "\n==== 1000 局模拟摘要（同一套规则，无 UI）====\n";
-    std::cout << "策略      局数  校园合伙人  站稳脚跟  账单之外  平均总资产   中位总资产   挂科率  平均平时分  最低现金均值\n";
+    std::cout << "\n==== 模拟摘要（同一套规则，无 UI）====\n";
+    std::cout << "策略      局数  旧书接力  合伙人    学术线    站稳脚跟  账单之外  破产      猝倒      平均总资产   中位总资产   挂科率  平均平时分  最低现金均值\n";
     for (auto& [name, rs] : byStrategy) {
         std::map<std::string, int> endings;
         long long totalSum = 0;
@@ -132,9 +132,10 @@ void SimulationRunner::printSummary(const std::vector<SimGameResult>& results) {
             return std::string(buf);
         };
         char line[256];
-        std::snprintf(line, sizeof(line), "%-9s %-5d %-10s %-9s %-9s %-11lld %-12d %-7s %-11lld %lld",
-                      name.c_str(), static_cast<int>(rs.size()), rate("partner").c_str(), rate("steady").c_str(),
-                      rate("beyond").c_str(), totalSum / static_cast<long long>(rs.size()), median,
+        std::snprintf(line, sizeof(line), "%-9s %-5d %-9s %-9s %-9s %-9s %-9s %-9s %-9s %-11lld %-12d %-7s %-11lld %lld",
+                      name.c_str(), static_cast<int>(rs.size()), rate("relay").c_str(),
+                      rate("partner").c_str(), rate("scholar").c_str(), rate("steady").c_str(),
+                      rate("beyond").c_str(), rate("bankrupt").c_str(), rate("sudden_death").c_str(), totalSum / static_cast<long long>(rs.size()), median,
                       ([&] { char b[16]; std::snprintf(b, sizeof(b), "%.1f%%",
                               static_cast<double>(failed) / rs.size() * 100); return std::string(b); })().c_str(),
                       studySum / static_cast<long long>(rs.size()),

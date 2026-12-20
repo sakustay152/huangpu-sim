@@ -158,3 +158,7 @@ void GameContext::loadFromJson(const Json& save) {
     if (save.contains("flags")) flags->fromJson(save["flags"]);
     if (save.contains("npcs")) npcs->fromJson(save["npcs"]);
 }
+
+bool GameContext::storyEnded() const {
+    return time->isSemesterOver() || flags->has("bankrupt") || flags->has("sudden_death");
+}

@@ -8,6 +8,7 @@
 #include "events/Effect.h"
 #include "events/EventFactory.h"
 #include "events/GameEvent.h"
+#include "story/StoryFlags.h"
 #include "time/TimeSystem.h"
 #include "util/JsonUtil.h"
 
@@ -89,6 +90,29 @@ const GameEvent* EventScheduler::rollNpc(const GameContext& ctx) {
     return best;
 }
 
+std::string EventScheduler::storyHint(const std::string& npcId, const GameContext& ctx) const {
+    for (const auto& arc : arcs_)
+        if (arc.npcId() == npcId) return arc.progress(ctx);
+    return {};
+}
+
+// 单人的段数表示经历过的对话，接力人数只统计真正答应帮忙的同学。
+std::string EventScheduler::relayHint(const GameContext& ctx) const {
+    std::string names;
+    int ready = 0, total = 0;
+    for (const auto& npc : cfg_.npcs()) {
+        if (npc.memoryFlag.empty()) continue;
+        ++total;
+        if (!ctx.flags->has(npc.memoryFlag)) continue;
+        if (ready > 0) names += "、";
+        ++ready;
+        names += npc.name;
+    }
+    if (!total) return {};
+    return "泮池旧书接力 " + std::to_string(ready) + "/" + std::to_string(total) +
+           (ready ? " · 已加入：" + names : " · 找到旧书箱、旁注和借书卡，期末别挂科");
+}
+
 void EventScheduler::markTriggered(const GameEvent& ev) {
     auto* r = dynamic_cast<const RandomEvent*>(&ev);
     if (r && r->cooldownWeeks > 0) cooldown_[r->id] = r->cooldownWeeks + 1; // 本周结算时递减一次
@@ -98,18 +122,23 @@ void EventScheduler::scheduleEffect(int dueWeek, Json effectJson) {
     scheduled_.emplace_back(dueWeek, std::move(effectJson));
 }
 
-void EventScheduler::applyDueEffects(GameContext& ctx) {
+std::vector<std::string> EventScheduler::applyDueEffects(GameContext& ctx) {
     // 周结算发生在周翻转之后：正在结算的是 time->settledWeek()
     int now = ctx.time->settledWeek();
-    for (auto it = scheduled_.begin(); it != scheduled_.end();) {
-        if (it->first <= now) {
-            auto eff = EffectFactory::create(it->second);
-            eff->apply(ctx);
-            it = scheduled_.erase(it);
-        } else {
-            ++it;
+    std::vector<std::string> messages;
+    // 执行效果可能再次排期，先分离本轮任务，避免向正在遍历的 vector 追加。
+    decltype(scheduled_) pending;
+    pending.swap(scheduled_);
+    for (auto& task : pending) {
+        if (task.first > now) {
+            scheduled_.push_back(std::move(task));
+            continue;
         }
+        auto eff = EffectFactory::create(task.second);
+        std::string message = eff->apply(ctx);
+        if (!message.empty()) messages.push_back(std::move(message));
     }
+    return messages;
 }
 
 void EventScheduler::onWeekStart() {

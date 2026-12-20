@@ -131,6 +131,7 @@ class WeeklyReportScreen : public ConsoleScreen {
 public:
     using ConsoleScreen::ConsoleScreen;
     const char* id() const override { return "report"; }
+    bool isModal() const override { return true; }
 protected:
     void draw() override;
     void handleInput(const std::string& in) override;

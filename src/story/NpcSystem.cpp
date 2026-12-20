@@ -81,3 +81,11 @@ void NpcSystem::fromJson(const Json& j) {
         for (auto it = j["lastSocialDay"].begin(); it != j["lastSocialDay"].end(); ++it)
             if (affinity_.count(it.key())) lastSocialDay_[it.key()] = it.value().get<int>();
 }
+
+std::string NpcSystem::unlockHint(const std::string& id, int before, int after) {
+    if (id == "roommate" && before < 60 && after >= 60)
+        return "｜周结算时，阿灿会多发一条行情";
+    if (id == "senior" && before < 30 && after >= 30)
+        return "｜陈默介绍的兼职有工资加成了";
+    return {};
+}

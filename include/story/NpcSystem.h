@@ -32,6 +32,7 @@ public:
 
     // 全 NPC 里最高的好感（结局判定用）
     int maxAffinity() const;
+    static std::string unlockHint(const std::string& id, int before, int after);
 
     Json toJson() const override;
     void fromJson(const Json& j) override;

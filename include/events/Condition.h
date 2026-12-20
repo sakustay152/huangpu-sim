@@ -16,10 +16,26 @@ class GameContext;
 // 周数区间 [min, max]
 class WeekBetween : public ICondition {
 public:
+    int firstWeek() const { return min_; }
+    int lastWeek() const { return max_; }
     WeekBetween(int min, int max) : min_(min), max_(max) {}
     bool test(const GameContext& ctx) const override;
 private:
     int min_, max_;
+};
+
+// 按行动完成时的时钟判定。次日零点、1 点在游戏里记作 24、25。
+class HourAtLeast : public ICondition {
+public:
+    explicit HourAtLeast(int hour) : hour_(hour) {}
+    bool test(const GameContext& ctx) const override;
+private:
+    int hour_;
+};
+
+class IsRaining : public ICondition {
+public:
+    bool test(const GameContext& ctx) const override;
 };
 
 // 当前地点

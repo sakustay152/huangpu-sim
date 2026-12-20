@@ -60,6 +60,8 @@ public:
     std::vector<std::string> rumors;        // 本周看到的情报文本
     std::string lastFeedback;               // 最近一次行动的反馈（UI 显示用）
 
+    bool storyEnded() const;
+
     // ---- 破产判定（炒股爆仓欠债） ----
     bool isBankrupt() const;                // 欠债超过破产线
     void updateBankruptcyFlag();            // 欠债超线 → 设置 bankrupt flag

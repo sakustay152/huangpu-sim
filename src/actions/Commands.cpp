@@ -129,7 +129,7 @@ ActionResult CaffeineCommand::execute(GameContext& ctx) const {
     int before = ctx.player->energy().get();
     ctx.player->energy().add(b.caffeineStamina);
     int after = ctx.player->energy().get();
-    return {true, true, "灌下一杯咖啡（-1「" + g->name + "」），体力 +" +
+    return {true, false, "灌下一杯咖啡（-1「" + g->name + "」），体力 +" +
                             std::to_string(after - before) + "（" +
                             std::to_string(before) + "→" + std::to_string(after) +
                             "），继续盯盘！"};
@@ -151,27 +151,18 @@ ActionResult SocialPickCommand::execute(GameContext& ctx) const {
     // R6 生日周：NPC 生日所在教学周好感双倍
     const bool birthday = ctx.time->week() == NpcSystem::birthWeek(npcId_);
     int delta = delta_;
-    if (tired) delta = delta >= 0 ? std::max(1, delta / 2) : std::min(-1, delta / 2);
+    if (tired && delta != 0) delta = delta >= 0 ? std::max(1, delta / 2) : std::min(-1, delta / 2);
     if (birthday) delta *= 2;
     ctx.npcs->markSocial(npcId_, ctx.time->week(), ctx.time->day());
     int before = ctx.npcs->affinity(npcId_);
     ctx.npcs->addAffinity(npcId_, delta);
     int after = ctx.npcs->affinity(npcId_);
     std::string msg = "和" + n->name + "：「" + text_ + "」——好感 " +
-                      (delta >= 0 ? "+" : "") + std::to_string(delta) +
+                      (after >= before ? "+" : "") + std::to_string(after - before) +
                       "（" + std::to_string(before) + "→" + std::to_string(after) + "）";
     if (tired) msg += "（今天已经聊过一次，效果减半）";
-    if (birthday) msg += "🎂 今天是TA的生日，好感双倍！";
-    for (int gate : {30, 60, 80}) {
-        if (before < gate && after >= gate) {
-            msg += "｜解锁新渠道！";
-            if (npcId_ == "roommate" && gate == 30) msg += "（室友每周多给一条二手货情报）";
-            if (npcId_ == "senior" && gate == 30) msg += "（学长介绍打工，日薪 +20%）";
-            if (npcId_ == "senior" && gate == 60) msg += "（考研资料进货价 9 折）";
-            if (npcId_ == "xuejie" && gate == 30) msg += "（学姐带你进活动圈子）";
-            if (npcId_ == "xuejie" && gate == 60) msg += "（演出内部票渠道开通）";
-        }
-    }
+    if (birthday) msg += "🎂 本周是生日周，好感变化双倍！";
+    msg += NpcSystem::unlockHint(npcId_, before, after);
     return {true, true, msg};
 }
 
@@ -198,6 +189,6 @@ ActionResult GiftCommand::execute(GameContext& ctx) const {
     int after = ctx.npcs->affinity(npcId_);
     ctx.npcs->markSocial(npcId_, ctx.time->week(), ctx.time->day());
     return {true, true, "把「" + g->name + "」送给了" + n->name + "——好感 +" +
-                            std::to_string(pool->giftAffinity) +
-                            "（" + std::to_string(before) + "→" + std::to_string(after) + "）"};
+                            std::to_string(after - before) +
+                            "（" + std::to_string(before) + "→" + std::to_string(after) + "）" + NpcSystem::unlockHint(npcId_, before, after)};
 }

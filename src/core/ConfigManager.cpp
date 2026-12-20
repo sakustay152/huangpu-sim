@@ -252,6 +252,10 @@ void ConfigManager::loadNpcs() {
         n.name  = ju::getOr<std::string>(e, "name", n.id);
         n.home  = ju::getOr<std::string>(e, "home", "");
         n.intro = ju::getOr<std::string>(e, "intro", "");
+        n.memoryFlag = ju::getOr<std::string>(e, "memoryFlag", "");
+        n.memoryText = ju::getOr<std::string>(e, "memoryText", "");
+        if (n.memoryFlag.empty() != n.memoryText.empty())
+            fail("NPC " + n.id + " 的 memoryFlag 和 memoryText 需要一起设置");
         if (!n.id.empty()) npcs_.push_back(std::move(n));
     }
 }
