@@ -46,10 +46,11 @@ private:
 // 设置剧情 flag
 class FlagEffect : public IEffect {
 public:
-    explicit FlagEffect(std::string flag) : flag_(std::move(flag)) {}
+    explicit FlagEffect(std::string flag, std::string message = {})
+        : flag_(std::move(flag)), message_(std::move(message)) {}
     std::string apply(GameContext& ctx) const override;
 private:
-    std::string flag_;
+    std::string flag_, message_;
 };
 
 // 商品价格冲击（暴涨/暴跌，按天衰减）

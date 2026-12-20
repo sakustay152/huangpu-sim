@@ -50,6 +50,7 @@ public:
     void checkBankruptcy();                            // 炒股爆仓欠债 → 立即进入破产结局
     void debugJumpToEnding();                          // 临时调试：直接跳到结局
     void requestEndWeek();                             // 周结算 + 周报/固定事件入队
+    bool hasPendingDialog() const { return !pendingDialogs_.empty(); }
     void backToTitle();
     void exitApp() { running_ = false; }
 

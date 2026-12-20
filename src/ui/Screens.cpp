@@ -4,13 +4,13 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
-#include <limits>
 
 #include "actions/Commands.h"
 #include "core/ConfigManager.h"
 #include "core/Game.h"
 #include "core/GameContext.h"
-#include "core/IEffect.h"
+#include "events/EventScheduler.h"
+#include "events/EndingJudge.h"
 #include "core/Session.h"
 #include "economy/Market.h"
 #include "events/GameEvent.h"
@@ -330,29 +330,6 @@ void drawCandles(const std::vector<StockBar>& bars, double lastPrice) {
     }
 }
 
-int bestChoiceForMoney(const GameEvent& ev, const GameContext& ctx) {
-    (void)ctx;
-    int best = 0;
-    long long bv = std::numeric_limits<long long>::min();
-    for (std::size_t i = 0; i < ev.choices.size(); ++i) {
-        long long v = 0;
-        for (const auto& e : ev.choices[i].effects) v += e->estimateMoneyDelta();
-        if (v > bv) {
-            bv = v;
-            best = static_cast<int>(i);
-        }
-    }
-    return best;
-}
-
-std::string flatten(std::string s) {
-    std::size_t pos = 0;
-    while ((pos = s.find("\n", pos)) != std::string::npos) {
-        s.replace(pos, 1, "；");
-        pos += 3;
-    }
-    return s;
-}
 } // namespace
 
 // 进入炒股屏：真实控制台 → 接管输入循环（鼠标点击按钮 / 快捷键）；
@@ -536,21 +513,10 @@ void StockScreen::clickCycleLeverage() {
 void StockScreen::clickLearn() {
     GameContext* c = game_.ctx();
     if (!c) return;
-    ActionOutcome out = Session::runAction(*c, LearnStockCommand());
-    c->lastFeedback = out.result.msg;
-    if (out.event) {
-        // 炒股屏内触发随机事件：按"对钱最有利"立即解决，结果并入反馈行
-        std::string msg = Session::applyChoice(*c, *out.event,
-                                               bestChoiceForMoney(*out.event, *c));
-        feedback_ = "【" + out.event->name + "】" + flatten(msg);
-    } else {
-        feedback_ = out.result.msg;
-    }
-    game_.checkBankruptcy();
-    std::string faintMsg;
-    if (c->handleFaintAndAdvance(faintMsg)) game_.requestEndWeek(); // 交易跨越周日凌晨
-    if (!faintMsg.empty()) feedback_ = faintMsg;
-    // 学股市知识 = 2 小时 + 30 体力；昏迷/周结算由 Session/Game 统一处理
+    // 使用普通行动路径，避免自动替玩家选掉一次性剧情。
+    game_.performAction(std::make_unique<LearnStockCommand>());
+    feedback_ = c->lastFeedback;
+    if (game_.hasPendingDialog() && game_.screens().top() == this) game_.screens().pop();
 }
 
 // 咖啡提神：消耗 1 张咖啡券回体力，不耗时间；成就检测照走
@@ -644,6 +610,8 @@ void SocialScreen::draw() {
     if (!c) return;
     header("社交 · " + npcName_ + "（2 小时 · 体力 -" +
            std::to_string(c->config.balance().socialStamina) + "）");
+    line(c->events->relayHint(*c));
+    if (!npcId_.empty()) line(c->events->storyHint(npcId_, *c));
     line("和" + npcName_ + "待在一起，你想做点什么？");
     line();
     if (!options_.empty()) {
@@ -736,7 +704,7 @@ void WeeklyReportScreen::draw() {
     rule();
     line("现金：" + money(rep.moneyBefore) + " → " +
          console::paint(money(rep.moneyAfter), rep.moneyAfter >= rep.moneyBefore ? console::GREEN : console::RED));
-    line("[回车] 进入新的一周");
+    line(game_.chosenEnding() ? "[回车] 查看结局" : "[回车] 进入新的一周");
 }
 
 void WeeklyReportScreen::handleInput(const std::string& in) {
@@ -799,7 +767,7 @@ void EndingScreen::draw() {
 
     header("结局 · 《" + e->title + "》");
     line();
-    line(e->text);
+    line(EndingJudge::narrate(*e, *c));
     line();
     rule();
     int portfolio = c->trade->estimatePortfolioValue(*c);

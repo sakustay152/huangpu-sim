@@ -7,6 +7,7 @@
 #include "core/ConfigManager.h"
 #include "core/GameContext.h"
 #include "events/Condition.h"
+#include "story/StoryFlags.h"
 
 const EndingDef* EndingJudge::judge(const GameContext& ctx) {
     // 按 priority 排序判定（不修改 cfg 中的顺序）
@@ -32,4 +33,14 @@ const EndingDef* EndingJudge::judge(const GameContext& ctx) {
         if (all) return e;
     }
     throw std::runtime_error("endings.json 缺少兜底结局（priority=99, always）");
+}
+
+// 不更改共享的结局定义；同一结局也能保留不同玩家的选择。
+std::string EndingJudge::narrate(const EndingDef& ending, const GameContext& ctx) {
+    std::string text = ending.text;
+    for (const auto& npc : ctx.config.npcs()) {
+        if (!npc.memoryFlag.empty() && ctx.flags->has(npc.memoryFlag))
+            text += "\n【" + npc.name + "】" + npc.memoryText;
+    }
+    return text;
 }

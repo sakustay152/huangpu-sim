@@ -86,7 +86,8 @@ void WeekSettlement::settleStudy() {
 
 void WeekSettlement::applyScheduledEffects() {
     // 延迟效果到期的本周生效（如借室友的钱被归还）
-    ctx_.events->applyDueEffects(ctx_);
+    for (const auto& message : ctx_.events->applyDueEffects(ctx_))
+        rep_.lines.push_back("【此前的约定】" + message);
     // R4：NPC 回礼 —— 好感 ≥80 的 NPC 每周 60% 概率回赠专属礼物
     for (const auto& n : ctx_.config.npcs()) {
         if (ctx_.npcs->affinity(n.id) < 80) continue;

@@ -268,7 +268,7 @@ protected:
             L("· 低买高卖赚差价：留意地点系数、每周趋势和需求高峰（期中第 8 周、考试季 15~18 周）。"),
             L("· 考试周学习有冲刺加成（图书馆 +9 分），教材/咖啡/打印额度价格飞涨。"),
             L("· 每周生活费自动扣除；期末结局由总资产、学业与人物关系等条件决定。"),
-            L("· 社交线：好感 30/60/80 解锁情报、折扣、内部票（先去认识驻地 NPC）。"),
+            L("· 社交线：社交页可查看下次邀约。帮陈默整理资料、帮罗露西核票可解锁交易加成。"),
             L("· 情报来自室友，每周一条，80% 准确 —— 剩下的 20% 就是人生。"),
             L(""),
             L("[任意键] 返回"),
@@ -862,6 +862,7 @@ class WeeklyReportScreen : public GuiScreen {
 public:
     using GuiScreen::GuiScreen;
     const char* id() const override { return "report"; }
+    bool isModal() const override { return true; }
 
 protected:
     bool clickAnywhere() const override { return true; }
@@ -876,11 +877,11 @@ protected:
         out.push_back(R());
         out.push_back(L("现金：" + money(rep.moneyBefore) + " → " + money(rep.moneyAfter),
                         rep.moneyAfter >= rep.moneyBefore ? kGood : kBad));
-        out.push_back(L("[回车] 进入新的一周"));
+        out.push_back(L(app_.chosenEnding() ? "[回车] 查看结局" : "[回车] 进入新的一周"));
         return out;
     }
 
-    std::string hint() const override { return "按 Enter 进入新的一周"; }
+    std::string hint() const override { return app_.chosenEnding() ? "按 Enter 查看结局" : "按 Enter 进入新的一周"; }
 
     void handleInput(const std::string&) override { app_.screens().pop(); }
 };
@@ -903,7 +904,7 @@ protected:
         const EndingDef* e = app_.chosenEnding();
         if (!c || !e) return {};
         std::vector<Line> out;
-        out.push_back(L(e->text));
+        out.push_back(L(EndingJudge::narrate(*e, *c)));
         out.push_back(L(""));
         out.push_back(R());
         int portfolio = c->trade->estimatePortfolioValue(*c);
@@ -957,6 +958,8 @@ protected:
     std::vector<Line> body() const override {
         std::vector<Line> out;
         if (options_.empty()) out.push_back(L("此处暂时没有可以聊天的人。"));
+        else out.push_back(L(app_.ctx()->events->storyHint(npc_, *app_.ctx())));
+        out.push_back(L(app_.ctx()->events->relayHint(*app_.ctx())));
         for (std::size_t i = 0; i < options_.size(); ++i)
             out.push_back(L("[" + std::to_string(i + 1) + "] " + options_[i].first));
         out.push_back(L("[q] 返回校园"));
@@ -1370,6 +1373,14 @@ bool GuiApp::loadGame(int slot, std::string& err) {
         pendingDialogs_.clear();
         endingPending_ = false;
         chosenEnding_ = nullptr;
+        // 周结算先写自动档，再显示新周固定事件。恢复未选的节点，手动档不补播。
+        if (ctx_->storyEnded()) {
+            chosenEnding_ = EndingJudge::judge(*ctx_);
+            endingPending_ = true;
+        } else if (slot == SaveManager::kAutoSlot) {
+            for (const auto* ev : ctx_->events->fixedForWeek(ctx_->time->week(), *ctx_))
+                queueEventDialog(ev);
+        }
         return true;
     } catch (const std::exception& e) {
         rng_.fromJson(priorRng);
@@ -1414,7 +1425,7 @@ void GuiApp::checkAchievements() {
 void GuiApp::checkBankruptcy() {
     GameContext* c = ctx_.get();
     if (!c || endingPending_ || chosenEnding_) return;
-    if (c->flags->has("bankrupt") && !c->time->isSemesterOver()) {
+    if (!c->time->isSemesterOver() && c->storyEnded()) {
         chosenEnding_ = EndingJudge::judge(*c);
         bus_.publish(EndingDecidedEvent{chosenEnding_->id, chosenEnding_->title});
         endingPending_ = true;
@@ -1439,7 +1450,7 @@ void GuiApp::finishWeekNow() {
 
 void GuiApp::requestEndWeek() {
     GameContext* c = ctx_.get();
-    if (!c || endingPending_) return;
+    if (!c || endingPending_ || chosenEnding_) return;
 
     WeekSettlement settle(*c);
     lastReport_ = settle.run();
@@ -1448,16 +1459,8 @@ void GuiApp::requestEndWeek() {
     std::string err;
     saveGame(SaveManager::kAutoSlot, err);
 
-    if (c->flags->has("bankrupt")) {
-        chosenEnding_ = EndingJudge::judge(*c);
-        bus_.publish(EndingDecidedEvent{chosenEnding_->id, chosenEnding_->title});
-        endingPending_ = true;
-        queueWeeklyReport();
-        return;
-    }
-
-    queueWeeklyReport(); // 周报最先弹出
-    if (c->time->isSemesterOver()) {
+    queueWeeklyReport(); // 周报关闭后再弹出新周剧情
+    if (c->storyEnded()) {
         chosenEnding_ = EndingJudge::judge(*c);
         bus_.publish(EndingDecidedEvent{chosenEnding_->id, chosenEnding_->title});
         endingPending_ = true;

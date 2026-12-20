@@ -31,6 +31,9 @@ public:
     const std::string& title() const { return title_; }
     const std::vector<Stage>& stages() const { return stages_; }
 
+    // 从事件和完成标记推导，不额外存一份章节号。
+    std::string progress(const GameContext& ctx) const;
+
     // 当前可触发的下一段：门槛最低且 canTrigger 通过的那一段
     std::optional<Stage> next(const GameContext& ctx) const;
 

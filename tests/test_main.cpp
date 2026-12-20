@@ -21,6 +21,7 @@
 #include "core/Session.h"
 #include "core/WeekSettlement.h"
 #include "economy/Market.h"
+#include "events/Condition.h"
 #include "events/Effect.h"
 #include "events/EndingJudge.h"
 #include "events/EventScheduler.h"
@@ -227,31 +228,32 @@ int main(int argc, char** argv) {
             bool arcOk = arcs.size() == 3;
             bool ascOk = true;
             for (const auto& arc : arcs) {
-                if (arc.stageCount() != 2) arcOk = false;
-                if (arc.stages().size() == 2 && arc.stages()[0].gate >= arc.stages()[1].gate)
-                    ascOk = false;
+                if (arc.stageCount() != 3) arcOk = false;
+                for (std::size_t i = 1; i < arc.stages().size(); ++i)
+                    if (arc.stages()[i - 1].gate >= arc.stages()[i].gate) ascOk = false;
             }
-            check(arcOk, "StoryArc：3 位 NPC 各 2 段剧情");
+            check(arcOk, "StoryArc：3 位 NPC 各 3 段剧情");
             check(ascOk, "StoryArc：段位按好感门槛升序（先寒暄后交心）");
 
             ev.locationId = "dorm";
             ev.npcs->addAffinity("roommate", 50);
             const GameEvent* bro = ev.events->rollNpc(ev);
-            check(bro && bro->id == "bro_talk", "NPC 线可触发：室友 50 + 宿舍 → 深夜卧谈");
+            check(bro && bro->id == "bro_talk", "NPC 线可触发：室友 50 + 宿舍 → 封底的旧群号");
             if (bro) Session::applyChoice(ev, *bro, 0);
             check(ev.events->rollNpc(ev) == nullptr, "NPC 线 once：触发后不再重复");
 
-            bool hasChrys = false, hasPond = false, hasMetro = false, hasNpc2 = false;
+            bool hasChrys = false, hasPond = false, hasMetro = false;
+            int npc2 = 0;
             std::string shuText;
             for (const auto& j : cfg.rawEvents()) {
                 std::string id = ju::getOr<std::string>(j, "id", "");
                 if (id == "w11_chrysanthemum") hasChrys = true;
                 if (id == "pond_walk") hasPond = true;
                 if (id == "metro_last") hasMetro = true;
-                if (id == "bro_plan" || id == "senior_exam" || id == "xuejie_stall") hasNpc2 = true;
+                if (id == "bro_plan" || id == "senior_exam" || id == "xuejie_stall") ++npc2;
                 shuText += ju::getOr<std::string>(j, "text", "");
             }
-            check(hasChrys && hasPond && hasMetro && hasNpc2,
+            check(hasChrys && hasPond && hasMetro && npc2 == 3,
                   "新内容：菊文化节固定节点 + 泮池/末班车随机 + NPC 第二段");
             check(shuText.find("上海大学") != std::string::npos &&
                   shuText.find("泮池") != std::string::npos &&
@@ -274,6 +276,95 @@ int main(int argc, char** argv) {
             sc.flags->set("failed");
             check(std::string(EndingJudge::judge(sc)->id) == "beyond",
                   "挂科后学术线与站稳脚跟同时关闭 → 账单之外");
+        }
+
+        // ---------- 8c. 旧书接力：用剧情调度和实际选项推进，不直接写入接力标记 ----------
+        {
+            GameContext story(cfg, rng, bus);
+            story.initNewGame();
+            auto setWeek = [&](int week) { story.time->fromJson(Json{{"week", week}}); };
+            auto choose = [&](const std::string& id, int index) {
+                const auto* e = story.events->rollNpc(story);
+                check(e && e->id == id, "剧情顺序 " + id);
+                if (e && e->id == id) Session::applyChoice(story, *e, index);
+            };
+            story.locationId = "dorm";
+            story.npcs->addAffinity("roommate", 90);
+            setWeek(16);
+            auto start = story.toJson();
+            choose("bro_talk", 99);
+            check(!story.flags->has("evt_done_bro_talk"), "无效输入不消耗一次性剧情");
+            choose("bro_talk", 1);
+            check(!story.events->rollNpc(story) &&
+                  story.events->storyHint("roommate", story).find("已收尾") != std::string::npos,
+                  "拒绝计划后好感再高也不会收到分成邀约");
+            story.loadFromJson(start);
+            choose("bro_talk", 0);
+            choose("bro_plan", 0);
+            choose("bro_box", 0);
+            check(story.flags->has("relay_books") &&
+                  story.events->relayHint(story).find("1/3") != std::string::npos,
+                  "旧书箱已收集，接力进度 1/3");
+            story.locationId = "library";
+            story.npcs->addAffinity("senior", 90);
+            choose("senior_notes", 0);
+            choose("senior_exam", 0);
+            choose("senior_margin", 0);
+            check(EndingJudge::judge(story)->id != "relay", "只完成两条线不能得到接力结局");
+            story.locationId = "club";
+            story.npcs->addAffinity("xuejie", 90);
+            setWeek(11);
+            choose("inner_ticket", 0);
+            check(!story.events->rollNpc(story), "菊文化节当周还不能提前领分成");
+            const auto beforeStall = story.toJson();
+            setWeek(17);
+            check(!story.events->rollNpc(story) &&
+                  story.events->storyHint("xuejie", story).find("错过") != std::string::npos,
+                  "第 17 周摊位邀约关闭并给出过期提示");
+            story.loadFromJson(beforeStall);
+            int cash = story.player->wallet().get();
+            setWeek(12);
+            choose("xuejie_stall", 0);
+            check(story.player->wallet().get() == cash + 400, "普通摊位收入 400");
+            story.loadFromJson(beforeStall);
+            for (const auto* e : story.events->fixedForWeek(11, story))
+                if (e->id == "w11_chrysanthemum") Session::applyChoice(story, *e, 0);
+            setWeek(16);
+            const auto* stall = story.events->rollNpc(story);
+            choose("xuejie_stall", 0);
+            if (stall) Session::applyChoice(story, *stall, 0);
+            check(story.player->wallet().get() == cash + 480, "值班后共得 480，重复提交不再发钱");
+            choose("club_stamp", 0);
+            GameContext resume(cfg, rng, bus);
+            resume.initNewGame();
+            resume.loadFromJson(story.toJson());
+            const auto* end = EndingJudge::judge(resume);
+            const auto epilogue = EndingJudge::narrate(*end, resume);
+            check(end->id == "relay" && !resume.events->rollNpc(resume), "重读存档仍能合流，不重放剧情");
+            check(epilogue.find("押金") != std::string::npos &&
+                  epilogue.find("第三种解法") != std::string::npos &&
+                  epilogue.find("四个借书人") != std::string::npos, "三段个人回信均保留");
+            resume.flags->set("failed");
+            check(EndingJudge::judge(resume)->id != "relay", "挂科时关闭接力结局");
+            story.player->addStudy(60);
+            story.player->wallet().add(50000);
+            check(EndingJudge::judge(story)->id == "scholar", "学术结局保留原优先级");
+
+            auto late = ConditionFactory::create(Json{{"type","hourAtLeast"},{"value",20}});
+            auto rain = ConditionFactory::create(Json{{"type","isRaining"}});
+            story.time->fromJson(Json{{"hour",19}});
+            story.time->setWeather(0);
+            check(!late->test(story) && !rain->test(story), "19 点与晴天均不满足条件");
+            story.time->fromJson(Json{{"hour",20}});
+            story.time->setWeather(1);
+            check(late->test(story) && rain->test(story), "20 点与雨天边界");
+            story.events->scheduleEffect(16, Json{{"type","money"},{"amount",600}});
+            check(story.events->applyDueEffects(story).empty(), "借款还未到期");
+            cash = story.player->wallet().get();
+            setWeek(17);
+            check(story.events->applyDueEffects(story).size() == 1 &&
+                  story.player->wallet().get() == cash + 600 &&
+                  story.events->applyDueEffects(story).empty(), "还款有反馈且只到账一次");
         }
 
         // ---------- 9. 模拟器不变量（抽样 30 局） ----------

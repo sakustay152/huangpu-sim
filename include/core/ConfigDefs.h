@@ -149,6 +149,7 @@ struct LocationDef {
 // ---- npcs.json：NPC 定义 ----
 struct NpcDef {
     std::string id, name, home, intro;
+    std::string memoryFlag, memoryText; // 支线留念，按存档已有的 flag 显示
 };
 
 // ---- social.json：社交选项池（v2 社交三选一）+ 专属赠礼 ----

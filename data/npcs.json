@@ -1,14 +1,26 @@
 [
   {
-    "id": "roommate", "name": "室友阿灿", "home": "dorm",
-    "intro": "住在上铺的二手群群主。帮人打包时总念叨着，毕业后要在上大路开家小店。"
+    "id": "roommate",
+    "name": "室友阿灿",
+    "home": "dorm",
+    "intro": "住在上铺的二手群群主。帮人打包时总念叨着，毕业后要在上大路开家小店。",
+    "memoryFlag": "relay_books",
+    "memoryText": "他发来纸箱的照片。押金那一栏，后面每一行都照着你写了个零。"
   },
   {
-    "id": "senior", "name": "学长陈默", "home": "library",
-    "intro": "常在钱伟长图书馆四楼备考。三本真题翻卷了边，兼职排班表还夹在里面。"
+    "id": "senior",
+    "name": "学长陈默",
+    "home": "library",
+    "intro": "常在钱伟长图书馆四楼备考。三本真题翻卷了边，兼职排班表还夹在里面。",
+    "memoryFlag": "relay_notes",
+    "memoryText": "第 37 页多了一行陌生的字：「我还想到第三种解法。」"
   },
   {
-    "id": "xuejie", "name": "学姐罗露西", "home": "club",
-    "intro": "文艺部部长。排完节目就去文创社，菊文化节的摊位和徽章都由她张罗。"
+    "id": "xuejie",
+    "name": "学姐罗露西",
+    "home": "club",
+    "intro": "文艺部部长。排完节目就去文创社，菊文化节的摊位和徽章都由她张罗。",
+    "memoryFlag": "relay_cards",
+    "memoryText": "她把第 0099 号票根寄回来，背面已经挤了四个借书人的名字。"
   }
 ]

@@ -868,7 +868,13 @@ public:
             endAfterRep_ = false;
             sc = SC_CAMPUS;
             syncBgmToLocation(); // 读档后按存档地点换曲
-            popNextEvent();
+            if (ctx->storyEnded()) {
+                decideEnding();
+            } else if (slot == SaveManager::kAutoSlot) {
+                for (const auto* ev : ctx->events->fixedForWeek(ctx->time->week(), *ctx))
+                    evQueue_.push_back(ev);
+                popNextEvent();
+            }
             return true;
         } catch (const std::exception& e) {
             err = std::string("读档失败: ") + e.what();
@@ -912,7 +918,7 @@ public:
             pushMsg("🏆 成就解锁：" + name);
             audio::play("achieve");
         }
-        if (out.weekAdvanced && !c->time->isSemesterOver()) requestEndWeek();
+        if (out.weekAdvanced) requestEndWeek();
         syncBgmToLocation(); // 移动/昏迷回宿舍等地点变化 → 换地点主题
         stockNoticeSfx();    // R19：熔断/爆仓/快讯音效
         popNextEvent();
@@ -921,7 +927,7 @@ public:
     void checkBankruptcy() {
         GameContext* c = ctx.get();
         if (!c || endingActive()) return;
-        if (c->flags->has("bankrupt") && !c->time->isSemesterOver()) {
+        if (!c->time->isSemesterOver() && c->storyEnded()) {
             decideEnding();
             repActive_ = false;
             evQueue_.clear();
@@ -964,7 +970,7 @@ public:
         audio::play("settle");
         std::string err;
         saveGame(SaveManager::kAutoSlot, err); // 每周日自动存档
-        if (c->flags->has("bankrupt") || c->time->isSemesterOver()) {
+        if (c->storyEnded()) {
             endAfterRep_ = true; // 周报关闭后进入结局
         } else {
             for (const GameEvent* ev : c->events->fixedForWeek(c->time->week(), *c))
@@ -973,7 +979,7 @@ public:
     }
 
     void popNextEvent() {
-        if (evCur_ || !ctx) return;
+        if (evCur_ || repActive_ || endingActive() || !ctx) return;
         if (!evQueue_.empty()) {
             evCur_ = evQueue_.front();
             resetScroll();
@@ -1085,7 +1091,7 @@ public:
         stFeedback_ = out.result.msg;
         pushMsg(out.result.msg);
         stockNoticeSfx(); // 学股市走 K 线 → 可能触发熔断/庄家播报
-        if (out.weekAdvanced && !c->time->isSemesterOver()) requestEndWeek();
+        if (out.weekAdvanced) requestEndWeek();
         popNextEvent();
     }
     void stockCaffeine() {
@@ -1584,6 +1590,8 @@ static void drawSocial(Canvas& cv) {
     if (app.soNpcName_.empty()) {
         cv.textN(28, 84, "社交", kPal[ui::C_TITLE], cv.fL);
         drawFeedback(cv, 32, 130, ui::kW - 80, app.soFeedback_, 2);
+        cv.textN(28, 216, c->events->relayHint(*c), kPal[ui::C_TITLE], cv.fM);
+        cv.textN(28, 254, "去宿舍找阿灿，图书馆找陈默，活动中心找罗露西。", kPal[ui::C_TEXT], cv.fM);
         cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
         return;
     }
@@ -1609,6 +1617,9 @@ static void drawSocial(Canvas& cv) {
                          std::to_string(pool->giftAffinity) + " · 1 小时 · 3 体力）",
                          B_SO_GIFT, 0, true, ui::C_BTN);
     }
+    cv.textN(28, 446, c->events->storyHint(app.soNpc_, *c), kPal[ui::C_TITLE], cv.fM);
+    cv.textN(28, 520, c->events->relayHint(*c), kPal[ui::C_CYAN], cv.fM);
+    cv.textN(28, 482, c->config.npc(app.soNpc_)->intro, kPal[ui::C_TEXT], cv.fM);
     if (!app.soFeedback_.empty()) drawFeedback(cv, 32, ui::kH - 100, ui::kW - 80, app.soFeedback_, 2);
     cv.button(28, ui::kH - 52, 160, 40, "返回 (ESC)", B_BACK);
 }
@@ -2135,7 +2146,7 @@ static void drawReport(Canvas& cv) {
                               fmtMoney(app.rep_.moneyAfter);
     cv.textN(dlg.left + 24, yCash, delta,
              app.rep_.moneyAfter >= app.rep_.moneyBefore ? kPal[C_GREEN] : kPal[C_RED], cv.fL);
-    cv.button(dlg.left + 24, dlg.bottom - 58, 240, 46, "进入新的一周", B_REP_OK);
+    cv.button(dlg.left + 24, dlg.bottom - 58, 240, 46, app.endAfterRep_ ? "查看结局" : "进入新的一周", B_REP_OK);
     drawScrollButtons(cv, dlg.right - 24, dlg.bottom - 55);
 }
 
@@ -2159,7 +2170,7 @@ static void drawEnding(Canvas& cv) {
     cv.textN(dlg.left + 24, dlg.top + 18, "结局 · 《" + e->title + "》", kPal[ui::C_GOLD], cv.fXL);
     const int y = dlg.bottom - 192;
     drawScrollText(cv, RECT{dlg.left + 24, dlg.top + 70, dlg.right - 24, y - 12},
-                   cv.wrap(toW(e->text), dlg.right - dlg.left - 48, cv.fM),
+                   cv.wrap(toW(EndingJudge::narrate(*e, *c)), dlg.right - dlg.left - 48, cv.fM),
                    cv.fM, kPal[C_TEXT], 22);
     int portfolio = c->trade->estimatePortfolioValue(*c);
     std::string stat1 = "期末总资产：" + fmtMoney(c->player->wallet().get() + portfolio) +
@@ -2513,7 +2524,7 @@ static void onButtonDirect(int code, int arg) {
         if (app.endAfterRep_) {
             app.endAfterRep_ = false;
             app.decideEnding();
-        }
+        } else app.popNextEvent();
         break;
     // ---- 结局 ----
     case B_END_NEXT:
@@ -3170,6 +3181,40 @@ static int runSelfTest() {
         onButton(B_END_TITLE, 0);
         app.backToTitle();
         sfCheck(app.sc == SC_TITLE && !app.ctx, "回标题清空对局");
+
+        // 14. 周报、自动档与剧情弹窗衔接，用正式按钮和键盘入口验证。
+        app.newGame();
+        onKey('1', false);
+        onKey(VK_RETURN, false);
+        app.ctx->time->fromJson(Json{{"week",10}});
+        app.finishWeekNow();
+        sfCheck(app.repActive_ && !app.evCur_, "周报优先于第 11 周事件");
+        onButton(B_REP_OK, 0);
+        sfCheck(app.evCur_ && app.evCur_->id == "w11_chrysanthemum", "关闭周报出现菊文化节");
+        app.backToTitle();
+        std::string reloadErr;
+        sfCheck(app.loadGame(SaveManager::kAutoSlot, reloadErr) && app.evCur_ &&
+                app.evCur_->id == "w11_chrysanthemum", "自动档恢复待选择的菊文化节");
+        onKey('1', false);
+        onKey(VK_RETURN, false);
+        sfCheck(app.ctx->flags->has("festival_shift"), "守摊选择写入后续补贴条件");
+        app.ctx->time->fromJson(Json{{"week",18},{"day",5},{"hour",8}});
+        app.ctx->player->addStudy(40);
+        app.ctx->npcs->addAffinity("roommate", 90);
+        for (auto flag : {"bro_talk","evt_done_bro_talk","bro_partner","evt_done_bro_plan",
+                          "relay_cards","relay_notes"}) app.ctx->flags->set(flag);
+        onButton(B_C_SLEEP, 0);
+        sfCheck(app.evCur_ && app.evCur_->id == "bro_box", "周六睡觉后收到旧书箱邀约");
+        onKey('1', false);
+        onKey(VK_RETURN, false);
+        onButton(B_C_SLEEP, 0);
+        sfCheck(app.repActive_ && app.endAfterRep_, "最后一个周日睡觉仍正常结算");
+        onButton(B_REP_OK, 0);
+        sfCheck(app.ending_ && app.ending_->id == "relay", "周报后进入旧书接力结局");
+        app.backToTitle();
+        sfCheck(app.loadGame(SaveManager::kAutoSlot, reloadErr) && app.ending_ &&
+                app.ending_->id == "relay", "期末自动档恢复结局");
+        app.backToTitle();
     } catch (const std::exception& e) {
         sfCheck(false, std::string("自测异常: ") + e.what());
     }

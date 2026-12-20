@@ -40,12 +40,17 @@ public:
     // 剧情线（供调试/测试：每位 NPC 有几段、门槛各是多少）
     const std::vector<StoryArc>& arcs() const { return arcs_; }
 
+    std::string storyHint(const std::string& npcId, const GameContext& ctx) const;
+
+    // 多人接力的实际参与进度（和对话完成度分开）
+    std::string relayHint(const GameContext& ctx) const;
+
     // 事件被选择后登记冷却（随机事件）
     void markTriggered(const GameEvent& ev);
 
     // 延迟效果队列（ScheduledEffect 调用；due 与"正在结算的周"比较）
     void scheduleEffect(int dueWeek, Json effectJson);
-    void applyDueEffects(GameContext& ctx);
+    std::vector<std::string> applyDueEffects(GameContext& ctx);
 
     // 周开始：冷却递减
     void onWeekStart();

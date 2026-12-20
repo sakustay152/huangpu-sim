@@ -10,6 +10,7 @@ class GameContext;
 
 class EndingJudge {
 public:
+    static std::string narrate(const EndingDef& ending, const GameContext& ctx);
     // 永远返回非空（endings.json 里必须有 priority=99 的默认结局兜底）
     static const EndingDef* judge(const GameContext& ctx);
 };
