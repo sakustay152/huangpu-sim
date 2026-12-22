@@ -1,8 +1,15 @@
+// 功能导读  相同种子便于从头复现实验。想从存档中间继续，还要恢复已走到哪一步，参看 SaveManager::loadGame。
+// 配套文件  include/core/Random.h
+//
+// A12  林  读档失败后保留当前进度
+// 先构造候选对局，恢复各对象和随机状态。所有检查通过后才接管候选局，异常时恢复原先的随机状态。
+// 自测  用测试中的损坏数据回退，再比较原局余额和下一次随机结果。
 #include "core/Random.h"
 
 #include "util/JsonUtil.h"
 
 std::uint64_t Random::next() {
+    // 每取一个新数，内部记住的位置也跟着改变。
     std::uint64_t z = (state_ += 0x9E3779B97F4A7C15ull);
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;

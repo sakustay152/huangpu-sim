@@ -1,12 +1,23 @@
+// 功能导读  读配置时先建立定义，再核对互相引用的编号。例如 social.json 里的礼物要能关联到 goods.json 的商品。
+// 跨文件追踪  F03。按编号在工程内搜索，或打开根目录的「从功能读源码.html」。
+// 配套文件  include/core/ConfigManager.h
+//
+// A03  林  尽早发现配置错误
+// 先读基础数据，再核对引用它们的地点、商品和事件。缺失引用会影响后续所有对局，因此在加载期拦截。
+// 自测  找一处不认识的编号会触发的错误，解释为什么要在开局前检查。
 #include "core/ConfigManager.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include "util/JsonUtil.h"
 
 ConfigManager::ConfigManager(const std::string& dataDir) : dataDir_(dataDir) {
+    // F03.02  配置管理器先读规则参数，再读商品、地点、同学与剧情。载入完成后再核对跨文件引用。
     loadBalance();
+    // 先把商品资料读进来。
     loadGoods();
+    // 接着读地点资料。
     loadLocations();
     loadNpcs();
     loadEndings();
@@ -20,7 +31,10 @@ ConfigManager::ConfigManager(const std::string& dataDir) : dataDir_(dataDir) {
         if (g.slots <= 0) fail("商品 " + g.id + " 占格必须为正");
         if (g.limitPerDay <= 0) fail("商品 " + g.id + " 限购必须为正");
         if (g.soldAt.empty()) fail("商品 " + g.id + " 没有任何有售地点");
+        // for 表示逐个查看。某件商品在哪里卖，就逐个看这些地点。
+        // F03.03  逐个查商品的售卖地点。写错编号会在加载期报错，避免玩家打开市场才发现资料缺失。
         for (const auto& loc : g.soldAt)
+            // 感叹号表示没有找到。若商品写了不存在的地点，就报错指出问题。
             if (!location(loc)) fail("商品 " + g.id + " 引用了不存在的地点 " + loc);
         for (const auto& [loc, f] : g.locFactor)
             if (!location(loc)) fail("商品 " + g.id + " 的价格系数引用了不存在的地点 " + loc);
@@ -36,10 +50,36 @@ ConfigManager::ConfigManager(const std::string& dataDir) : dataDir_(dataDir) {
         if (kv.first != "default" && !location(kv.first))
             fail("balance.json jobStamina 引用了不存在的地点 " + kv.first);
     if (balance_.weeks <= 0) fail("周数必须为正");
+    // R18：股市/市场数值合法性（fail fast，配置错误启动即暴露）
+    if (balance_.stockPriceLimit <= 0 || balance_.stockPriceLimit > 0.25)
+        fail("balance.json stockPriceLimit 必须在 (0, 0.25] 内");
+    if (balance_.stockDivMin > balance_.stockDivMax)
+        fail("balance.json stockDivMin 不能大于 stockDivMax");
+    if (balance_.stockCommissionRate < 0 || balance_.stockStampTax < 0 ||
+        balance_.stockMinFee < 0)
+        fail("balance.json 费率/最低手续费不能为负");
+    if (balance_.stockLoanRateX2 < 0 || balance_.stockLoanRateX5 < 0 ||
+        balance_.stockLoanWeeklyRate < 0)
+        fail("balance.json 融资利率不能为负");
+    if (balance_.stockBreakerThreshold <= 0 || balance_.stockBreakerThreshold > 0.5)
+        fail("balance.json stockBreakerThreshold 必须在 (0, 0.5] 内");
+    if (balance_.stockBreakerBars < 0) fail("balance.json stockBreakerBars 不能为负");
+    if (balance_.marketInflationPerWeek < 0) fail("balance.json 通胀率不能为负");
+    if (balance_.bulkDiscountRate <= 0 || balance_.bulkDiscountRate > 1)
+        fail("balance.json bulkDiscountRate 必须在 (0, 1] 内");
+    if (balance_.bulkDiscountMinQty < 1) fail("balance.json bulkDiscountMinQty 必须 ≥1");
     for (const auto& [npcId, pool] : socialPools_) {
         if (!npc(npcId)) fail("social.json 引用了不存在的 NPC " + npcId);
-        if (pool.positive.empty() || pool.neutral.empty() || pool.negative.empty())
-            fail("social.json NPC " + npcId + " 的选项池必须同时包含正/中/负三类");
+        if (pool.topics.empty()) fail("social.json 缺少话题：" + npcId);
+        bool accessible = false;
+        for (const auto& topic : pool.topics) {
+            if (topic.minAffinity < 0 || topic.minAffinity > 100 || topic.prompt.empty())
+                fail("social.json 话题开场或好感要求无效：" + npcId);
+            if (topic.minAffinity == 0) accessible = true;
+        }
+        if (!accessible) fail("social.json 需要至少一个初次见面就能聊的话题：" + npcId);
+        if (!pool.giftGoods.empty() && !goods(pool.giftGoods))
+            fail("social.json 赠礼物品不存在：" + pool.giftGoods);
     }
 }
 
@@ -110,6 +150,31 @@ void ConfigManager::loadBalance() {
     balance_.caffeineStamina     = ju::getOr(j, "caffeineStamina", 15);
     balance_.stockBarsKeep       = ju::getOr(j, "stockBarsKeep", 60);
     balance_.stockIntraSteps     = ju::getOr(j, "stockIntraSteps", 6);
+    // 股市仿真细节（v1.2.3 优化）
+    balance_.stockPriceLimit     = ju::getOr(j, "stockPriceLimit", 0.10);
+    balance_.stockRegimeVol.clear();
+    if (j.contains("stockRegimeVol") && j["stockRegimeVol"].is_array())
+        for (const auto& v : j["stockRegimeVol"])
+            balance_.stockRegimeVol.push_back(v.get<double>());
+    if (balance_.stockRegimeVol.size() != 3)
+        balance_.stockRegimeVol = {0.6, 1.0, 1.6}; // 坏数据兜底
+    balance_.stockSkillInsider   = ju::getOr(j, "stockSkillInsider", 80);
+    balance_.stockBreakerThreshold = ju::getOr(j, "stockBreakerThreshold", 0.08);
+    balance_.stockBreakerBars    = ju::getOr(j, "stockBreakerBars", 2);
+    balance_.stockBreakerVolFactor = ju::getOr(j, "stockBreakerVolFactor", 0.5);
+    balance_.stockGapChance      = ju::getOr(j, "stockGapChance", 0.35);
+    balance_.stockGapMax         = ju::getOr(j, "stockGapMax", 0.03);
+    balance_.stockDivChance      = ju::getOr(j, "stockDivChance", 0.40);
+    balance_.stockDivMin         = ju::getOr(j, "stockDivMin", 0.005);
+    balance_.stockDivMax         = ju::getOr(j, "stockDivMax", 0.02);
+    balance_.stockCommissionRate = ju::getOr(j, "stockCommissionRate", 0.0008);
+    balance_.stockMinFee         = ju::getOr(j, "stockMinFee", 5);
+    balance_.stockStampTax       = ju::getOr(j, "stockStampTax", 0.001);
+    balance_.stockLoanRateX2     = ju::getOr(j, "stockLoanRateX2", 0.03);
+    balance_.stockLoanRateX5     = ju::getOr(j, "stockLoanRateX5", 0.08);
+    balance_.marketInflationPerWeek = ju::getOr(j, "marketInflationPerWeek", 0.005);
+    balance_.bulkDiscountRate    = ju::getOr(j, "bulkDiscountRate", 0.95);
+    balance_.bulkDiscountMinQty  = ju::getOr(j, "bulkDiscountMinQty", 5);
 
     // 体力
     balance_.staminaMax           = ju::getOr(j, "staminaMax", 100);
@@ -158,12 +223,19 @@ void ConfigManager::loadBalance() {
     balance_.studyNightStamina = ju::getOr(j, "studyNightStamina", 15);
 }
 
+// A04  林  让一份配置服务多局游戏
+// 加载时把字段转换成明确的数值或列表。查询接口返回定义，对局自己保存余额、进度等会变的值。
+// 自测  比较两局的初始值和实时余额，指出哪份数据可以共享。
 void ConfigManager::loadGoods() {
+    // 打开 goods.json。这个文件存放商品资料。
     Json j = ju::loadFile(pathOf("goods.json"));
     if (!j.is_array()) fail("goods.json 顶层必须是数组");
+    // 循环每次取出一件商品，暂时叫它 e。
     for (const auto& e : j) {
         GoodsDef g;
+        // 将这件商品的编号写到 g.id。例如 used_book 代表二手教材。
         g.id         = ju::getOr<std::string>(e, "id", "");
+        // 读取名字。找不到名字时，用前一步的编号代替。
         g.name       = ju::getOr<std::string>(e, "name", g.id);
         g.category   = ju::getOr<std::string>(e, "category", "");
         g.basePrice  = ju::getOr(e, "basePrice", 1);
@@ -240,13 +312,39 @@ void ConfigManager::loadSocialPools() {
     for (auto it = j.begin(); it != j.end(); ++it) {
         SocialPoolDef pool;
         const Json& p = it.value();
-        if (p.contains("positive") && p["positive"].is_array())
-            for (const auto& e : p["positive"]) pool.positive.push_back(e.get<std::string>());
-        if (p.contains("neutral") && p["neutral"].is_array())
-            for (const auto& e : p["neutral"]) pool.neutral.push_back(e.get<std::string>());
-        if (p.contains("negative") && p["negative"].is_array())
-            for (const auto& e : p["negative"]) pool.negative.push_back(e.get<std::string>());
+        if (p.contains("topics")) {
+            if (!p.at("topics").is_array()) fail("social.json 的 topics 必须是数组：" + it.key());
+            for (const auto& row : p.at("topics")) {
+                SocialTopic topic;
+                topic.prompt = row.at("prompt").get<std::string>();
+                topic.minAffinity = ju::getOr(row, "minAffinity", 0);
+                auto add = [&](const char* kind, int delta) {
+                    const auto& branch = row.at(kind);
+                    const auto text = branch.at("text").get<std::string>();
+                    const auto reply = branch.at("reply").get<std::string>();
+                    if (text.empty() || reply.empty())
+                        fail("social.json 缺少选项或回应：" + it.key() + " " + kind);
+                    for (const auto& existing : topic.choices)
+                        if (existing.text == text) fail("social.json 同一话题选项重复：" + it.key());
+                    topic.choices.push_back({text, delta, reply});
+                };
+                add("positive", 5);
+                add("neutral", 0);
+                add("negative", -5);
+                pool.topics.push_back(std::move(topic));
+            }
+        } else {
+            // 旧版配置只有三组独立字符串，按序组合，兼容旧资源包。
+            const auto a = p.at("positive").get<std::vector<std::string>>();
+            const auto b = p.at("neutral").get<std::vector<std::string>>();
+            const auto c = p.at("negative").get<std::vector<std::string>>();
+            if (a.empty() || b.empty() || c.empty()) fail("social.json 选项不能为空：" + it.key());
+            for (size_t i=0; i<std::max({a.size(),b.size(),c.size()}); ++i)
+                pool.topics.push_back({"今天想一起做点什么？", {
+                    {a[i%a.size()],5,{}}, {b[i%b.size()],0,{}}, {c[i%c.size()],-5,{}}}});
+        }
         if (p.contains("gift") && p["gift"].is_object()) {
+            pool.giftReply = ju::getOr<std::string>(p["gift"], "reply", "");
             pool.giftGoods = ju::getOr<std::string>(p["gift"], "goods", "");
             pool.giftAffinity = ju::getOr(p["gift"], "affinity", 8);
         }
@@ -268,6 +366,7 @@ void ConfigManager::loadAchievements() {
         const Json& p = it.value();
         a.name  = ju::getOr<std::string>(p, "name", a.id);
         a.desc  = ju::getOr<std::string>(p, "desc", "");
+        a.hint  = ju::getOr<std::string>(p, "hint", a.desc); // 缺省回退为 desc
         if (p.contains("conditions") && p["conditions"].is_array())
             for (const auto& c : p["conditions"]) a.conditions.push_back(c);
         if (a.conditions.empty()) fail("成就 " + a.id + " 没有任何条件");

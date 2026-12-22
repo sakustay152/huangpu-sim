@@ -6,7 +6,7 @@
     "soldAt": ["dorm", "library", "westgate"],
     "locFactor": { "library": 0.8, "dorm": 1.15, "westgate": 0.95, "canteen": 1.0, "store": 1.0, "club": 1.15 },
     "peakWeeks": [1, 2, 8, 15, 16, 17, 18],
-    "desc": "学长的旧书里还有重点标注"
+    "desc": "有几页折了角，正好标着上一届的考试重点。"
   },
   {
     "id": "kaoyan_notes", "name": "考研资料", "category": "教材资料",
@@ -22,7 +22,7 @@
     "soldAt": ["library", "store"],
     "locFactor": { "library": 0.8, "store": 1.05, "dorm": 1.2, "canteen": 1.0, "westgate": 1.0, "club": 1.0 },
     "peakWeeks": [8, 16, 17, 18],
-    "desc": "期末前人人都缺打印额度"
+    "desc": "平时只印两页讲义，到了考试周就是一整本。"
   },
 
   // ============ 饮品零食 ============
@@ -58,7 +58,7 @@
     "soldAt": ["store", "westgate", "dorm"],
     "locFactor": { "store": 0.85, "westgate": 1.25, "dorm": 1.1, "canteen": 1.0, "library": 1.0, "club": 1.0 },
     "peakWeeks": [],
-    "desc": "天气事件驱动，暴雨天翻倍"
+    "desc": "一场急雨下来，教学楼门口就有人问价。"
   },
 
   // ============ 数码配件 ============
@@ -94,7 +94,7 @@
     "soldAt": ["club", "westgate"],
     "locFactor": { "club": 0.8, "westgate": 1.25, "dorm": 1.15, "canteen": 1.0, "library": 1.0, "store": 1.0 },
     "peakWeeks": [10],
-    "desc": "热门演出一票难求，限量出售"
+    "desc": "票根还连着副券。演出临近，每天能拿到的票有限。"
   },
 
   // ============ 大件二手 ============
@@ -104,6 +104,6 @@
     "soldAt": ["westgate", "dorm"],
     "locFactor": { "westgate": 0.8, "dorm": 1.2, "canteen": 1.0, "store": 1.0, "library": 1.0, "club": 1.0 },
     "peakWeeks": [1, 2, 18],
-    "desc": "开学与学期末搬家季硬需求，占 4 格"
+    "desc": "开学有人找代步车，离校有人急出手。每辆占 4 格。"
   }
 ]

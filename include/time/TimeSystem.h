@@ -1,3 +1,9 @@
+// 功能导读  spendHours 记录用时和类别，advanceDay 专门推进日期。翻周时先留住上一周的学习状态，供结算使用。
+// 配套文件  src/time/TimeSystem.cpp
+//
+// C04  玺  让多种输入调用相同行动
+// 解析时识别商品、方向和数量，执行时读取最新状态。时间对象负责记录消耗和日期变化，界面负责收集请求。
+// 自测  比较指定数量、买满和数量为零的订单，找到各自停止的位置。
 #pragma once
 // ============================================================
 // [time/TimeSystem] 24 小时制时间系统（组长 A 重构 v2）
@@ -19,6 +25,7 @@ public:
     explicit TimeSystem(const ConfigManager& cfg);
 
     static constexpr int kCurfewHour = 26; // 次日凌晨 2 点（8 点记为 0，+18 小时）
+    // 另一个常量记录起床时间是 8 点。
     static constexpr int kWakeHour = 8;    // 每天起床时间
 
     int week() const { return week_; }            // 1..weeks（周日结算期间短暂 = weeks+1）

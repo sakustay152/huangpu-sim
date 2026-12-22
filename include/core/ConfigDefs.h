@@ -1,3 +1,8 @@
+// 功能导读  把这里的结构体当作字段清单。想追踪某个参数，先在 ConfigManager.cpp 找赋值，再查哪个系统读取同名字段。
+//
+// A02  林  把数据的类型先定下来
+// 同一种商品在不同地点会有不同的价格系数。商品定义保存编号、占格和限购等字段，配置管理器用编号提供查询。
+// 自测  找二手教材的编号，区分显示名称与程序用的标识。
 #pragma once
 // ============================================================
 // [core/ConfigDefs] 配置数据结构（组长 A 维护）
@@ -11,8 +16,11 @@
 #include "util/Json.h"
 
 // ---- balance.json：全局数值锚点（分工 3.4 表） ----
+// struct 把有关联的资料放在一起。这里集中放开局和每周的规则。
 struct BalanceDef {
+    // int 表示整数。把开局金额的默认值设成 3000。
     int startMoney = 3000;        // 启动资金
+    // 这个 250 代表每周支出。它与开局金额是两项不同的数据。
     int weeklyExpense = 250;      // 每周支出
     int targetMoney = 12000;      // 目标资产
     int weeks = 18;               // 学期总周数（16 教学周 + 2 考试周）
@@ -61,6 +69,9 @@ struct BalanceDef {
     double trendAmp = 0.22;       // 周趋势幅度
     double noiseAmp = 0.06;       // 日噪声幅度
     double seasonAmp = 0.35;      // 需求期涨幅
+    double marketInflationPerWeek = 0.005; // R2：每周通胀（期末约 +8.5%）
+    double bulkDiscountRate = 0.95;        // R1：大宗交易折扣（单次 ≥ 阈值件）
+    int bulkDiscountMinQty = 5;           // R1：大宗折扣最低件数
 
     std::map<std::string, std::pair<int, int>> jobs; // 地点→打工日薪区间
     // ---- 打工岗位与体力（C，W3） ----
@@ -97,6 +108,23 @@ struct BalanceDef {
     int caffeineStamina = 15;          // 咖啡提神恢复的体力（消耗 1 张咖啡券，不耗时间）
     int stockBarsKeep = 60;            // 保留的 K 线条数
     int stockIntraSteps = 6;           // 每根 K 线内部的子步数
+    // ---- 股市仿真细节（v1.2.3 优化） ----
+    double stockPriceLimit = 0.10;      // 涨跌停板幅度（±10%，收盘/最高/最低钳制）
+    std::vector<double> stockRegimeVol = {0.6, 1.0, 1.6}; // 波动率三态系数（平静/常态/狂热）
+    int stockSkillInsider = 80;         // 股力解锁：内幕嗅觉（被收割概率再降）
+    double stockBreakerThreshold = 0.08;// 熔断触发阈值（单根涨跌幅）
+    int stockBreakerBars = 2;           // 熔断冷静期 K 线数
+    double stockBreakerVolFactor = 0.5; // 冷静期波动系数
+    double stockGapChance = 0.35;       // 每日盘前跳空概率
+    double stockGapMax = 0.03;          // 盘前跳空最大幅度
+    double stockDivChance = 0.40;       // 周结算分红概率（持股时）
+    double stockDivMin = 0.005;         // 每股派息比例下限
+    double stockDivMax = 0.02;          // 每股派息比例上限
+    double stockCommissionRate = 0.0008;// 佣金费率（双边，替代旧 0.5% 单一费率）
+    int stockMinFee = 5;                // 最低佣金（元）
+    double stockStampTax = 0.001;       // 印花税（仅卖出）
+    double stockLoanRateX2 = 0.03;      // 杠杆 x2 周利率
+    double stockLoanRateX5 = 0.08;      // 杠杆 x5 周利率
     // ---- 体力（所有行动共用；昏迷扣上限，周结算恢复） ----
     int staminaMax = 100;
     int staminaStockCost = 15;         // 每次买卖耗体力
@@ -112,7 +140,7 @@ struct GoodsDef {
     int basePrice = 1;            // 基准价
     double spread = 0.08;         // 买卖价差
     int slots = 1;                // 每件占格
-    int limitPerDay = 15;         // 每地点每次到访限购（1 行动点=1 天，分工 3.4"每日 10-20 件"）
+    int limitPerDay = 15;         // 每个销售地点的每日限购额度
     std::vector<std::string> soldAt;              // 有售地点
     std::map<std::string, double> locFactor;      // 地点价格系数（缺省 1.0）
     std::vector<int> peakWeeks;                   // 需求高峰周
@@ -131,11 +159,22 @@ struct NpcDef {
     std::string id, name, home, intro;
 };
 
-// ---- social.json：社交选项池（v2 社交三选一）+ 专属赠礼 ----
+// 同一段对话的开场、选项与接话一起抽取。界面只显示 text，不提前显示得分。
+struct SocialChoice {
+    std::string text;
+    int delta;
+    std::string reply;
+};
+
+struct SocialTopic {
+    std::string prompt;
+    std::vector<SocialChoice> choices;
+    int minAffinity = 0;
+};
+
 struct SocialPoolDef {
-    std::vector<std::string> positive; // 好感 +5 的选项池
-    std::vector<std::string> neutral;  // 好感不变的选项池
-    std::vector<std::string> negative; // 好感 -5 的选项池
+    std::vector<SocialTopic> topics;
+    std::string giftReply;
     std::string giftGoods;             // 专属赠礼（商品 id，消耗 1 件换好感）
     int giftAffinity = 8;              // 送礼好感
 };
@@ -150,5 +189,6 @@ struct EndingDef {
 // ---- achievements.json：成就定义（条件复用 ConditionFactory） ----
 struct AchievementDef {
     std::string id, name, desc;
+    std::string hint;             // 获取条件的可读文本（仅解锁后展示）
     std::vector<Json> conditions; // 首次全部满足 → flag ach_<id>
 };

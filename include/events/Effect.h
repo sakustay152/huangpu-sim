@@ -1,3 +1,9 @@
+// 功能导读  从 EffectFactory 找具体类型。普通效果当场写入，延迟效果登记到调度器，带条件的效果还要先判断能否执行。
+// 配套文件  src/events/Effect.cpp
+//
+// D04  昀  让一个选项触发多种改变
+// 多个效果实现同一种执行接口。回答后按配置依次应用，体力等有上限的值根据实际变化反馈。
+// 自测  比较好感效果、写入标记和延迟效果何时生效。
 #pragma once
 // ============================================================
 // [events/Effect] 事件效果（D 主责的机制；A 集成最小版）
@@ -16,6 +22,7 @@ class ICondition;
 // 现金变动（负数为支出；现金不足时花光为止，不产生负债）
 class MoneyEffect : public IEffect {
 public:
+    // 现在单看一项现金效果。它先记住金额，假设是 20。
     explicit MoneyEffect(int amount) : amount_(amount) {}
     std::string apply(GameContext& ctx) const override;
     int estimateMoneyDelta() const override { return amount_; }
@@ -79,6 +86,15 @@ private:
 class StudyEffect : public IEffect {
 public:
     explicit StudyEffect(int delta) : delta_(delta) {}
+    std::string apply(GameContext& ctx) const override;
+private:
+    int delta_;
+};
+
+// 改变体力，不能低于零或超过当前上限。
+class StaminaEffect : public IEffect {
+public:
+    explicit StaminaEffect(int delta) : delta_(delta) {}
     std::string apply(GameContext& ctx) const override;
 private:
     int delta_;

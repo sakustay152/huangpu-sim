@@ -1,3 +1,8 @@
+// 功能导读  每组先准备对局和初值，再调用正式规则。失败路径要连同余额、时钟和库存一起核对。
+//
+// A16  林  验证跨模块规则
+// 同一批断言既检查对象创建后的初值，也检查跨日、期末、存档和失败路径。先找测试准备的状态，再看改变了哪一个值。
+// 自测  挑一条期末测试，说出输入、预期结果和再次读档后的结果。
 // ============================================================
 // [tests] 核心规则测试（组长 A；轻量断言框架，日后可平移到 Catch2）
 // 覆盖分工 7.4 的单测点：钱守恒、容量、价格边界、存档往返、
@@ -16,6 +21,7 @@
 #include "actions/Commands.h"
 #include "core/ConfigManager.h"
 #include "core/EventBus.h"
+#include "core/DomainEvents.h"
 #include "core/GameContext.h"
 #include "core/Random.h"
 #include "core/Session.h"
@@ -41,6 +47,7 @@ namespace {
 int g_failed = 0;
 int g_total = 0;
 
+// check 接受一个判断结果和一段说明。用来核对游戏是不是按预期做事。
 void check(bool cond, const std::string& what) {
     ++g_total;
     if (cond) {
@@ -70,10 +77,31 @@ int main(int argc, char** argv) {
     try {
         ConfigManager cfg(dataDir);
 
+        // 睡前只差两点体力。即使按睡眠时长可以恢复更多，也只显示实际增加量。
+        {
+            Random random(42);
+            EventBus bus;
+            GameContext game(cfg, random, bus);
+            game.initNewGame();
+            auto& energy = game.player->energy();
+            energy.restoreFull();
+            energy.spend(2);
+            game.time->spendHours(16, "测试晚睡");
+            const auto sleep = SleepCommand().execute(game);
+            check(sleep.ok && energy.get() == energy.max() &&
+                  sleep.msg.find("体力 +2）") != std::string::npos, "临近体力上限时，睡眠提示与实际增加量一致");
+        }
+
+// C11  玺  让失败路径也有明确的预期
+// 测试先保存行动前的余额、容量或时间，再提交请求并比较结果。不能只检查一条错误提示。
+// 自测  找出一条同时核对余额和库存的失败断言。
         // ---------- 1. Wallet 封装：钱守恒 / 不为负 ----------
         std::cout << "\n== Wallet ==\n";
+        // 建一个测试钱包，放入 100 元。
         Wallet w(100);
+        // 付出 30 元，既要成功，也要剩下 70 元。
         check(w.spend(30) && w.get() == 70, "正常扣款 100-30=70");
+        // 再试着付 999 元。这次要失败，而且还得剩 70 元。
         check(!w.spend(999) && w.get() == 70, "余额不足拒绝扣款");
         w.add(30);
         check(w.get() == 100, "收入入账");
@@ -95,8 +123,12 @@ int main(int argc, char** argv) {
         check(inv.remove("umbrella", 12) == false, "超量出包拒绝");
         check(inv.remove("umbrella", 10), "全部出包");
 
+// A16  林  验证跨模块规则
+// 同一批断言既检查对象创建后的初值，也检查跨日、期末、存档和失败路径。先找测试准备的状态，再看改变了哪一个值。
+// 自测  挑一条期末测试，说出输入、预期结果和再次读档后的结果。
         // ---------- 3. Random：同种子同序列 ----------
         std::cout << "\n== Random ==\n";
+        // 先给两套随机数相同的起点 7，便于公平比较。
         Random r1(7), r2(7);
         bool same = true;
         for (int i = 0; i < 100; ++i)
@@ -116,6 +148,9 @@ int main(int argc, char** argv) {
             check(hits == 1, "退订后不再收到事件");
         }
 
+// B09  铁  把经济规则变成可重复的检查
+// 先设定地点、商品和时间，再分别验证报价、库存、限购与存档。失败路径要同时核对受影响的多个对象。
+// 自测  刻意请求多买一件，说明哪些数据应该保持不变。
         // ---------- 4. Market：价格边界 ----------
         std::cout << "\n== Market ==\n";
         Random rng(1);
@@ -130,19 +165,26 @@ int main(int argc, char** argv) {
                 if (ctx.market->sellPrice(l.id, g.id) > ctx.market->buyPrice(l.id, g.id))
                     priceOk = false; // 卖价 ≤ 买价（价差保护）
             }
+        // 再看另一项检查。商品价格要大于等于 1，卖价不能比买价高。
         check(priceOk, "全部 (6 地点 x 12 商品) 价格 ≥1 且 卖价≤买价");
         ctx.market->applyShock("umbrella", 1.8, 2);
         int shockPrice = ctx.market->buyPrice("store", "umbrella");
         check(shockPrice > 40, "暴雨冲击后雨伞买价暴涨（>40）");
 
+// C11  玺  让失败路径也有明确的预期
+// 测试先保存行动前的余额、容量或时间，再提交请求并比较结果。不能只检查一条错误提示。
+// 自测  找出一条同时核对余额和库存的失败断言。
         // ---------- 5. 交易：守恒 / 校验 ----------
         std::cout << "\n== TradeSystem ==\n";
         ctx.locationId = "store";
         int before = ctx.player->wallet().get();
         auto rb = ctx.trade->buy(ctx, "coffee_ticket", 5);
         check(rb.ok, "教育超市买入咖啡券 x5");
+        // 交易前的钱减去之后的钱，可以算出实际花费。
         int cost = before - ctx.player->wallet().get();
-        check(cost == 5 * ctx.market->buyPrice("store", "coffee_ticket"), "支出 = 单价x数量（钱守恒）");
+        // R1：单次买入 5 件触发大宗折扣 → 支出 = 数量 × 实际成交单价（unitPrice 含折扣）
+        check(cost == 5 * rb.unitPrice && rb.unitPrice < ctx.market->buyPrice("store", "coffee_ticket"),
+              "支出 = 数量x成交单价（钱守恒 + 大宗折扣生效）");
         check(!ctx.trade->buy(ctx, "show_ticket", 1).ok, "非本地点购买被拒绝");
         auto rs = ctx.trade->sell(ctx, "coffee_ticket", 5);
         check(rs.ok && ctx.player->wallet().get() < before, "卖出回款但低于成本（价差存在）");
@@ -186,19 +228,28 @@ int main(int argc, char** argv) {
         check(ctx.player->wallet().get() <= walletBefore - cfg.balance().weeklyExpense + 1,
               "周支出已扣除");
 
+// A16  林  验证跨模块规则
+// 同一批断言既检查对象创建后的初值，也检查跨日、期末、存档和失败路径。先找测试准备的状态，再看改变了哪一个值。
+// 自测  挑一条期末测试，说出输入、预期结果和再次读档后的结果。
         // ---------- 7. 存档往返 ----------
         std::cout << "\n== 存档往返 ==\n";
         ctx.player->wallet().add(500);
+        // 把室友好感提高 25，准备一个容易检查的数。
         ctx.npcs->addAffinity("roommate", 25);
         Json save = ctx.toJson();
         GameContext ctx2(cfg, rng, bus);
         ctx2.initNewGame();
+        // 把保存的内容放回另一个对局。
         ctx2.loadFromJson(save);
         check(ctx2.player->wallet().get() == ctx.player->wallet().get(), "现金一致");
         check(ctx2.time->week() == ctx.time->week(), "周数一致");
+        // 比较读回来的室友好感是否为 25。
         check(ctx2.npcs->affinity("roommate") == 25, "好感一致");
         check(ctx2.player->inventory().capacity() == cfg.balance().maxSlots, "背包容量一致");
 
+// D09  昀  验证每条回应和两段剧情
+// 用独立对局遍历各人物的回答，再分别验证接受、婉拒、读档、下一段预告及期末判定。
+// 自测  让陈默达到七十好感，分别在第十四周和第十五周检查故事。
         // ---------- 8. 结局判定 ----------
         std::cout << "\n== EndingJudge ==\n";
         GameContext e1(cfg, rng, bus);
@@ -208,14 +259,19 @@ int main(int argc, char** argv) {
             e1.npcs->addAffinity("roommate", 70);
             check(std::string(EndingJudge::judge(e1)->id) == "steady", "达标+挚友 → 站稳脚跟");
             e1.npcs->addAffinity("xuejie", 85);
+            // 另一组结局测试先给玩家加上社团成员记号。
             e1.flags->set("club_member");
             e1.player->wallet().add(60000);
             check(std::string(EndingJudge::judge(e1)->id) == "partner", "社团线+学姐 85 → 校园合伙人");
 
+// A16  林  验证跨模块规则
+// 同一批断言既检查对象创建后的初值，也检查跨日、期末、存档和失败路径。先找测试准备的状态，再看改变了哪一个值。
+// 自测  挑一条期末测试，说出输入、预期结果和再次读档后的结果。
         // ---------- 9. 模拟器不变量（抽样 30 局） ----------
         std::cout << "\n== Simulation 不变量 ==\n";
         SimulationRunner runner(cfg);
         auto results = runner.runGames("mixed", 12345, 30);
+        // 另一项检查要确认模拟结果有 30 局。
         bool noCrash = results.size() == 30;
         bool moneyOk = true, endingOk = true;
         for (const auto& r : results) {
@@ -226,6 +282,9 @@ int main(int argc, char** argv) {
         check(moneyOk, "全程现金 ≥ 0（钱不为负不变量）");
         check(endingOk, "每局都能得到结局");
 
+// C11  玺  让失败路径也有明确的预期
+// 测试先保存行动前的余额、容量或时间，再提交请求并比较结果。不能只检查一条错误提示。
+// 自测  找出一条同时核对余额和库存的失败断言。
         // ---------- 10. 炒股：体力 / 杠杆 / 爆仓 / 破产 ----------
         std::cout << "\n== StockSystem / Energy / 破产 ==\n";
         {
@@ -259,6 +318,14 @@ int main(int argc, char** argv) {
             }
             check(std::abs(st1.price() - st2.price()) < 1e-9, "同种子股价序列完全一致");
             check(st1.price() >= 0.5 && st1.price() <= 999.0, "股价始终在 [0.5, 999] 内");
+
+            // 同一窗口的按钮和快捷键共用同一个方法。绕一圈后应回到初始选项。
+            const int initialOption = st1.leverage();
+            bool cycled = true;
+            for (std::size_t i = 0; i < st1.leverageOptions().size(); ++i) {
+                if (!st1.cycleLeverage().ok) cycled = false;
+            }
+            check(cycled && st1.leverage() == initialOption, "循环切换后回到第一个选项");
 
             // 杠杆买入：x5 投入 2900 → 仓位 14500
             sctx.stock->setLeverage(5);
@@ -299,6 +366,7 @@ int main(int argc, char** argv) {
             // onTick 生成一根形态合法的 K 线
             std::size_t n0 = kctx.stock->bars().size();
             kctx.stock->onTick(kctx);
+            // 测试也能比较列表前后长度。这里应比原来多 1 条。
             check(kctx.stock->bars().size() == n0 + 1, "onTick 生成一根新 K 线");
             const StockBar& b = kctx.stock->bars().back();
             check(b.h >= b.l && b.c <= b.h && b.c >= b.l && b.o <= b.h && b.o >= b.l,
@@ -342,6 +410,9 @@ int main(int argc, char** argv) {
             check(dctx.player->energy().max() == 0, "体力上限钳制到 0（不为负）");
         }
 
+// C11  玺  让失败路径也有明确的预期
+// 测试先保存行动前的余额、容量或时间，再提交请求并比较结果。不能只检查一条错误提示。
+// 自测  找出一条同时核对余额和库存的失败断言。
         // ---------- 12. C 模块：交易错误码（W2） ----------
         std::cout << "\n== C 模块：交易错误码 ==\n";
         {
@@ -371,15 +442,17 @@ int main(int argc, char** argv) {
                   "超限购 → QuotaExceeded");
             check(r2.maxQty == pbQuota, "超限购时 maxQty = 当日限购");
 
-            // 现金：只剩 50 元，咖啡券单价约 10 元
-            t.player->wallet().spend(t.player->wallet().get() - 50);
+            // 现金：按当前报价留下正好够买一张的钱。
+            const int oneCoffee = t.market->buyPrice("store", "coffee_ticket");
+            t.player->wallet().spend(t.player->wallet().get() - oneCoffee);
             auto r3 = t.trade->buy(t, "coffee_ticket", 10);
             check(!r3.ok && r3.code == TradeError::NotEnoughCash,
                   "现金不足 → NotEnoughCash");
-            check(r3.maxQty > 0 && r3.maxQty <= 5, "现金不足时 maxQty=可买件数");
+            check(r3.maxQty == 1, "现金不足时 maxQty=可买件数");
 
             // 数量非法
             auto r4 = t.trade->buy(t, "coffee_ticket", 0);
+            // 数量为 0 的时候，检查系统有没有给出正确的拒绝原因。
             check(!r4.ok && r4.code == TradeError::InvalidCount, "数量 0 → InvalidCount");
 
             // 地点不卖
@@ -402,6 +475,9 @@ int main(int argc, char** argv) {
                   "失败后仍持有 5 件");
         }
 
+// C12  玺  验证时间边界
+// 测试区分操作成功、实际耗时、日期变化和周变化。临近学期结束还要防止重复扣款。
+// 自测  将期末周日正常休息与熬夜跨周两条路径放在一起读。
         // ---------- 13. C 模块：打工与体力（W3） ----------
         std::cout << "\n== C 模块：打工与体力 ==\n";
         {
@@ -437,6 +513,7 @@ int main(int argc, char** argv) {
             GameContext e30(cfg, rng, bus);
             e30.initNewGame();
             e30.locationId = "canteen";
+            // 这组测试主动消耗体力，让玩家正好剩下 30 点，方便检查边界。
             e30.player->energy().spend(b.staminaMax - 30);    // 正好 30
             auto w30 = JobSystem(cfg).work(e30);
             check(!w30.lowEnergy && w30.pay >= 120 && w30.pay <= 160, "体力 30 不减半");
@@ -484,6 +561,7 @@ int main(int argc, char** argv) {
             StudySystem st4(cfg);
             st4.setScore(b.passScore - 5);
             auto f = st4.onWeekEnd(b.weeks, true);
+            check(f.examHeld && !d.examHeld, "只有期末周标记已举行考试");
             check(f.failedNow && f.retakeFee == b.retakeFee && st4.failed(),
                   "期末 <60 挂科 + 补考费");
 
@@ -519,6 +597,9 @@ int main(int argc, char** argv) {
         }
 
         // ---------- 15. C 模块：存档兼容（W4） ----------
+// C12  玺  验证时间边界
+// 测试区分操作成功、实际耗时、日期变化和周变化。临近学期结束还要防止重复扣款。
+// 自测  将期末周日正常休息与熬夜跨周两条路径放在一起读。
         std::cout << "\n== C 模块：存档兼容 ==\n";
         {
             Json old = Json{
@@ -595,10 +676,10 @@ int main(int argc, char** argv) {
             }
             bool hasPass = false, hasScholarship = false;
             for (const auto& line : rep.lines) {
-                if (line.find("稳过") != std::string::npos) hasPass = true;
+                if (line.find("考试通过") != std::string::npos) hasPass = true;
                 if (line.find("奖学金") != std::string::npos) hasScholarship = true;
             }
-            check(hasPass && hasScholarship, "期末通过 + 奖学金文案");
+            check(hasPass && hasScholarship && !ok.flags->has("failed"), "期末通过 + 奖学金文案");
         }
 
         // ---------- 17. C 模块：目标快照（W5） ----------
@@ -609,6 +690,7 @@ int main(int argc, char** argv) {
             GoalTracker gt;
             GoalSnapshot s = gt.snapshot(g);
 
+            // 另一组测试比较现金加背包价值是否等于页面总数。
             check(s.totalAssets == s.cash + s.inventoryValue, "总资产 = 现金 + 库存估值");
             check(s.totalAssets ==
                       g.player->wallet().get() + g.trade->estimatePortfolioValue(g),
@@ -623,6 +705,9 @@ int main(int argc, char** argv) {
                   "周数/日期时间来自时间系统");
         }
 
+// D09  昀  验证每条回应和两段剧情
+// 用独立对局遍历各人物的回答，再分别验证接受、婉拒、读档、下一段预告及期末判定。
+// 自测  让陈默达到七十好感，分别在第十四周和第十五周检查故事。
         // ---------- 18. C 模块：事件效果联调（W5） ----------
         std::cout << "\n== C 模块：事件效果联调 ==\n";
         {
@@ -632,6 +717,7 @@ int main(int argc, char** argv) {
 
             const int beforeScore = e.player->studyScore();
             e.player->addStudy(2);
+            // 学业测试核对事件加分不超过 100。
             check(e.player->studyScore() == std::min(100, beforeScore + 2),
                   "事件加分走 addStudy，封顶 100");
 
@@ -666,6 +752,9 @@ int main(int argc, char** argv) {
                       "好感 + lastSocialWeek 序列化往返");
             }
 
+// B09  铁  把经济规则变成可重复的检查
+// 先设定地点、商品和时间，再分别验证报价、库存、限购与存档。失败路径要同时核对受影响的多个对象。
+// 自测  刻意请求多买一件，说明哪些数据应该保持不变。
             // 19.2 天气：切换/文案/序列化 + 雨天雨伞涨价
             {
                 GameContext d(cfg, rng, bus);
@@ -678,12 +767,19 @@ int main(int argc, char** argv) {
                 t2.fromJson(tj);
                 check(t2.weather() == 1, "天气随存档走");
                 d.market->applyWeather(0);
+                // dry 记下没下雨时雨伞的买入价。
                 int dry = d.market->buyPrice("store", "umbrella");
+                // 让市场按下雨的情况算价。
                 d.market->applyWeather(1);
+                // wet 记下同一家店同一把伞的新价格。
                 int wet = d.market->buyPrice("store", "umbrella");
+                // 比较 wet 和 dry，检查雨天的数字有没有变大。
                 check(wet > dry, "雨天雨伞买价上浮");
             }
 
+// D09  昀  验证每条回应和两段剧情
+// 用独立对局遍历各人物的回答，再分别验证接受、婉拒、读档、下一段预告及期末判定。
+// 自测  让陈默达到七十好感，分别在第十四周和第十五周检查故事。
             // 19.3 送礼：专属赠礼出包 + 好感提升；无赠礼拒绝
             {
                 GameContext g2(cfg, rng, bus);
@@ -694,11 +790,15 @@ int main(int argc, char** argv) {
                 check(gr.ok, "送礼成功（宿舍 + 零食箱）");
                 check(g2.npcs->affinity("roommate") == std::min(100, affBefore + 8),
                       "送礼好感 +giftAffinity");
+                // 室友赠礼测试还核对那份零食已经从背包消失。
                 check(g2.player->inventory().find("snack_box") == nullptr, "赠礼出包");
                 ActionResult gr2 = GiftCommand("roommate").execute(g2);
                 check(!gr2.ok, "背包无赠礼 → 拒绝送礼");
             }
 
+// B09  铁  把经济规则变成可重复的检查
+// 先设定地点、商品和时间，再分别验证报价、库存、限购与存档。失败路径要同时核对受影响的多个对象。
+// 自测  刻意请求多买一件，说明哪些数据应该保持不变。
             // 19.4 每日特惠：onDayTick 摇出组合 + 存档契约 + 75 折生效
             {
                 GameContext s1(cfg, rng, bus);
@@ -717,19 +817,32 @@ int main(int argc, char** argv) {
                 mj["specialLoc"] = "";
                 m2.fromJson(mj);
                 const int full = m2.buyPrice("store", "umbrella");
+                // 另一项测试比较有无特惠，另做一次以免混淆原因。
                 check(disc < full && disc <= full * 3 / 4 + 1, "特惠组合买价 = 75 折");
                 check(!m2.hasSpecial() || m2.specialGoods().empty(), "清空后无特惠");
             }
 
+// C12  玺  验证时间边界
+// 测试区分操作成功、实际耗时、日期变化和周变化。临近学期结束还要防止重复扣款。
+// 自测  将期末周日正常休息与熬夜跨周两条路径放在一起读。
             // 19.5 咖啡提神：-1 咖啡券 +N 体力，不耗时间；边界拒绝
             {
                 GameContext cf(cfg, rng, bus);
                 cf.initNewGame();
+                // 这次先放进两张咖啡券。
                 cf.player->inventory().add("coffee_ticket", 2, 0.0, 1);
+                // 先花 40 点体力，给恢复留出空间。
                 cf.player->energy().spend(40);
                 const int eBefore = cf.player->energy().get();
+                // 记住喝之前的小时数。
                 const int hourBefore = cf.time->hour();
-                ActionResult cr = CaffeineCommand().execute(cf);
+                const Json stockBefore = cf.stock->toJson();
+                // 让游戏执行一次提神动作。
+                const auto coffee = Session::runAction(cf, CaffeineCommand());
+                const auto& cr = coffee.result;
+                // 检查没有耗时，没有新随机事件，图表数据也没改变。
+                check(!cr.consumedTime && !coffee.event && cf.stock->toJson() == stockBefore,
+                      "非耗时提神不推进行情或触发随机事件");
                 check(cr.ok, "咖啡提神成功");
                 check(cf.player->energy().get() ==
                           std::min(cf.player->energy().max(),
@@ -744,6 +857,9 @@ int main(int argc, char** argv) {
                 check(!CaffeineCommand().execute(cf).ok, "无咖啡券 → 拒绝");
             }
 
+// D09  昀  验证每条回应和两段剧情
+// 用独立对局遍历各人物的回答，再分别验证接受、婉拒、读档、下一段预告及期末判定。
+// 自测  让陈默达到七十好感，分别在第十四周和第十五周检查故事。
             // 19.6 成就：达标解锁 + flag 防重复
             {
                 GameContext a1(cfg, rng, bus);
@@ -753,9 +869,28 @@ int main(int argc, char** argv) {
                 auto newly = a1.checkAchievements();
                 check(newly.size() == 1, "现金达标 → 解锁 1 个成就");
                 check(a1.flags->has("ach_first_gold"), "成就 flag 已写入");
+                // 成就测试检查同一个成就不能重复解锁。
                 check(a1.checkAchievements().empty(), "同一次达不重复解锁");
+                const auto before = a1.toJson();
+                check(!a1.redeemAchievementCode("SHUALLX") && a1.toJson() == before, "错误暗码不改变当前对局");
+                check(a1.redeemAchievementCode("  ShuAll  ") &&
+                      a1.unlockedAchievementCount() == static_cast<int>(cfg.achievements().size()) &&
+                      a1.checkAchievements().empty(), "暗码解锁配置中的全部成就");
+                auto unlocked = a1.toJson();
+                check(a1.redeemAchievementCode("SHUALL") && a1.toJson() == unlocked,
+                      "成就暗码可以重复输入，结果一致");
+                auto unchanged = unlocked;
+                unchanged["flags"] = before["flags"];
+                check(unchanged == before, "暗码仅写入成就标记");
+                GameContext restored(cfg, rng, bus);
+                restored.loadFromJson(unlocked);
+                check(restored.unlockedAchievementCount() == a1.unlockedAchievementCount(),
+                      "成就暗码的解锁状态随存档保留");
             }
 
+// A16  林  验证跨模块规则
+// 同一批断言既检查对象创建后的初值，也检查跨日、期末、存档和失败路径。先找测试准备的状态，再看改变了哪一个值。
+// 自测  挑一条期末测试，说出输入、预期结果和再次读档后的结果。
             // 19.7 存档槽 3→5：槽 5 可存可读，槽位列表完整
             {
                 check(SaveManager::kManualSlots == 5, "手动槽位扩到 5");
@@ -771,7 +906,72 @@ int main(int argc, char** argv) {
                 check(static_cast<int>(sm.listSlots().size()) ==
                           SaveManager::kManualSlots + 1,
                       "槽位列表 = 自动档 + 5 手动槽");
+                GameContext current(cfg, rng, bus);
+                current.initNewGame();
+                const Json expectedRng = rng.toJson();
+                check(sm.saveGame(5, current, err), "完整对局覆盖原有槽位");
+                const Json valid = sm.load(5);
+                auto loaded = sm.loadGame(5, cfg, rng, bus, err);
+                check(loaded && loaded->time->week() == 1 && rng.toJson() == expectedRng,
+                      "读回完整对局和随机序列");
+                Json legacy = valid;
+                legacy["time"].erase("day");
+                legacy["time"].erase("hour");
+                legacy.erase("stock");
+                legacy.erase("rng");
+                sm.save(5, legacy);
+                loaded = sm.loadGame(5, cfg, rng, bus, err);
+                check(loaded && loaded->time->day() == 0 && loaded->time->hour() == 8,
+                      "旧版行动点存档补齐星期和时间");
+                Json bad = valid;
+                bad["time"]["day"] = 7;
+                sm.save(5, bad);
+                const auto preview = sm.listSlots(&cfg);
+                check(!sm.loadGame(5, cfg, rng, bus, err) && preview[5].exists &&
+                      preview[5].summary.find("损坏") != std::string::npos,
+                      "无效星期显示为损坏，不误报空槽");
+                bad = valid;
+                // 这里故意把应为数字的小时数改成文字，练习读坏档。
+                bad["time"]["weeklyHours"]["自习"] = "错误值";
+                sm.save(5, bad);
+                const Json beforeLoad = rng.toJson();
+                // 同时检查读档失败和随机数状态没有变化。
+                check(!sm.loadGame(5, cfg, rng, bus, err) && rng.toJson() == beforeLoad,
+                      "子系统恢复中途失败，随机序列不变");
+                bad = valid;
+                bad["player"].erase("wallet");
+                sm.save(5, bad);
+                check(!sm.loadGame(5, cfg, rng, bus, err), "有版本号但缺少钱包的档案拒绝载入");
+                sm.save(5, valid);
+                bad = valid;
+                bad["meta"]["location"] = std::string(1, static_cast<char>(0xff));
+                check(!sm.save(5, bad, &err) && sm.load(5) == valid,
+                      "写入异常时旧文件仍可读");
                 fs::remove_all(tmp);
+            }
+
+            // 期末的正常睡眠与熬夜跨周都必须结算本周，不启动下一学期。
+            {
+                EventBus termBus;
+                int started = 0;
+                termBus.subscribe<WeekStartedEvent>([&](const WeekStartedEvent&) { ++started; });
+                GameContext term(cfg, rng, termBus);
+                term.initNewGame();
+                const int initial = started;
+                term.player->study().setScore(43);
+                term.time->fromJson(Json{{"week", cfg.balance().weeks}, {"day", 6}, {"hour", 25}});
+                const auto out = Session::runAction(term, LearnStockCommand());
+                check(out.weekAdvanced && out.fainted && !out.event && term.hasEnded(),
+                      "最后一周熬到凌晨正常结束学期，无额外事件");
+                const auto report = WeekSettlement(term).run();
+                check(report.semesterOver && report.week == cfg.balance().weeks && started == initial,
+                      "结算第 18 周，不广播第 19 周开始");
+                const auto hasLine = [&](const std::string& text) {
+                    return std::any_of(report.lines.begin(), report.lines.end(),
+                        [&](const std::string& line) { return line.find(text) != std::string::npos; });
+                };
+                check(hasLine("43 → 39") && hasLine("考前 39 分，临场表现 -6 分，最终 33 分"),
+                      "期末周报分列未学习扣分和考试波动");
             }
         }
 

@@ -1,6 +1,14 @@
+// 功能导读  从 EffectFactory 找具体类型。普通效果当场写入，延迟效果登记到调度器，带条件的效果还要先判断能否执行。
+// 跨文件追踪  F15。按编号在工程内搜索，或打开根目录的「从功能读源码.html」。
+// 配套文件  include/events/Effect.h
+//
+// D04  昀  让一个选项触发多种改变
+// 多个效果实现同一种执行接口。回答后按配置依次应用，体力等有上限的值根据实际变化反馈。
+// 自测  比较好感效果、写入标记和延迟效果何时生效。
 #include "events/Effect.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "core/ConfigManager.h"
@@ -18,8 +26,11 @@
 
 std::string MoneyEffect::apply(GameContext& ctx) const {
     const ConfigManager& cfg = ctx.config;
+    // 金额大于或等于 0，就进入增加现金的分支。
     if (amount_ >= 0) {
+        // 找到玩家的钱包，调用 add 把这笔钱加进去。
         ctx.player->wallet().add(amount_);
+        // 再生成说明文字。显示说明时不会再加一次钱。
         return "现金 +" + std::to_string(amount_);
     }
     int want = -amount_;
@@ -40,25 +51,20 @@ std::string AffinityEffect::apply(GameContext& ctx) const {
     if (!n) return "（无效的 NPC: " + npcId_ + "）";
     int before = ctx.npcs->affinity(npcId_);
     ctx.npcs->addAffinity(npcId_, delta_);
-    int after = ctx.npcs->affinity(npcId_);
-    std::string msg = n->name + " 好感 " + (delta_ >= 0 ? "+" : "") + std::to_string(delta_) +
-                      "（" + std::to_string(before) + "→" + std::to_string(after) + "）";
-    // 跨过解锁门槛时给出提示（分工 3.5 社交线回报）
-    for (int gate : {30, 60, 80}) {
-        if (before < gate && after >= gate) {
-            msg += "｜解锁新渠道！";
-            if (npcId_ == "roommate" && gate == 30) msg += "（室友每周多给一条二手货情报）";
-            if (npcId_ == "senior" && gate == 30) msg += "（学长介绍打工，日薪 +20%）";
-            if (npcId_ == "senior" && gate == 60) msg += "（考研资料进货价 9 折）";
-            if (npcId_ == "xuejie" && gate == 30) msg += "（学姐带你进活动圈子）";
-            if (npcId_ == "xuejie" && gate == 60) msg += "（演出内部票渠道开通）";
-        }
-    }
-    return msg;
+    return n->name + " " + ctx.npcs->affinityReport(npcId_, before);
 }
 
 std::string FlagEffect::apply(GameContext& ctx) const {
     ctx.flags->set(flag_);
+    if (flag_ == "goal_set") return "账本扉页上写下了这学期的目标。";
+    if (flag_ == "club_member") return "罗露西在文创社花名册上添了你的名字。";
+    if (flag_ == "bro_talk") return "阿灿把手机翻了个面。这一回，他没急着回群消息。";
+    if (flag_ == "senior_notes")
+        return "陈默把你介绍给了复印店。考研资料进货价降低 " +
+            std::to_string(std::lround((1.0 - ctx.config.balance().kaoyanDiscount)*100)) + "%。";
+    if (flag_ == "inner_ticket")
+        return "罗露西把你加进了联络群。演出门票卖价提高 " +
+            std::to_string(std::lround((ctx.config.balance().innerTicketBonus-1.0)*100)) + "%。";
     return "获得剧情标记：" + flag_;
 }
 
@@ -94,6 +100,20 @@ std::string StudyEffect::apply(GameContext& ctx) const {
            "（当前 " + std::to_string(ctx.player->studyScore()) + "）";
 }
 
+std::string StaminaEffect::apply(GameContext& ctx) const {
+    auto& energy = ctx.player->energy();
+    // 先抄下当前体力。比如现在是 98。
+    const int before = energy.get();
+    if (delta_ >= 0) energy.add(delta_);
+    else energy.spend(delta_ < -before ? before : -delta_);
+    // 快满时只显示实际恢复的点数，体力不足时最多扣到零。
+    // 用改变后的体力减去原数。就算配置写加 8，最多到 100，所以这次只显示加 2。
+    const int change = energy.get() - before;
+    return std::string("体力 ") + (change > 0 ? "+" : "") + std::to_string(change) +
+           "（当前 " + std::to_string(energy.get()) + "）";
+}
+
+// F15.04  延迟效果先登记到期周和效果资料。当前选项已经生效，具体奖励还要等到结算。
 std::string ScheduledEffect::apply(GameContext& ctx) const {
     int due = ctx.time->week() + weeks_;
     ctx.events->scheduleEffect(due, effectJson_);
@@ -141,6 +161,8 @@ std::unique_ptr<IEffect> EffectFactory::create(const Json& j) {
                                             ju::getOr(j, "qty", 1));
     if (type == "study")
         return std::make_unique<StudyEffect>(ju::getOr(j, "delta", 0));
+    if (type == "stamina")
+        return std::make_unique<StaminaEffect>(ju::getOr(j, "delta", 0));
     if (type == "scheduled")
         return std::make_unique<ScheduledEffect>(ju::getOr(j, "weeks", 1), j.value("effect", Json::object()));
     if (type == "if") {

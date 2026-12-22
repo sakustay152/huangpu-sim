@@ -1,3 +1,9 @@
+// 功能导读  找出谁持有玩家与时钟，再看哪些对象由外部借给本局。新开、读档和销毁三个时刻尤其重要。
+// 配套文件  src/core/GameContext.cpp
+//
+// A05  林  组装和销毁一局游戏
+// 构造函数把玩家、市场、时钟等对象放进同一局。配置、随机数和消息总线从外部借用，销毁前先注销本局的订阅。
+// 自测  切换存档后只发生一次交易，检查旧局没有再收到通知。
 #pragma once
 // ============================================================
 // [core/GameContext] 游戏上下文 —— 组合根（组长 A 维护）
@@ -29,6 +35,7 @@ class GameContext {
 public:
     GameContext(const ConfigManager& config, Random& rng, EventBus& bus);
     ~GameContext();
+    // 这里禁止把整个对局直接复制成第二份。= delete 在这里表示禁用这种写法。
     GameContext(const GameContext&) = delete;
     GameContext& operator=(const GameContext&) = delete;
 
@@ -41,6 +48,7 @@ public:
     void loadFromJson(const Json& save);
 
     // ---- 依赖注入的三大件 ----
+    // 这一局借用已有的配置。& 表示引用，读到的还是那一份配置。
     const ConfigManager& config;
     Random& rng;
     EventBus& bus;
@@ -48,7 +56,7 @@ public:
     // ---- 各系统（组合，生命周期与上下文一致） ----
     std::unique_ptr<Player> player;         // C：现金/背包/平时分
     std::unique_ptr<Market> market;         // B：行情
-    std::unique_ptr<TimeSystem> time;       // C：周/行动点
+    std::unique_ptr<TimeSystem> time;       // C：周、星期与时刻
     std::unique_ptr<EventScheduler> events; // D：事件调度
     std::unique_ptr<StoryFlags> flags;      // D：剧情 flag
     std::unique_ptr<NpcSystem> npcs;        // D：好感
@@ -61,6 +69,7 @@ public:
     std::string lastFeedback;               // 最近一次行动的反馈（UI 显示用）
 
     // ---- 破产判定（炒股爆仓欠债） ----
+    bool hasEnded() const; // 结算与读档共用同一终局判定
     bool isBankrupt() const;                // 欠债超过破产线
     void updateBankruptcyFlag();            // 欠债超线 → 设置 bankrupt flag
 
@@ -76,6 +85,8 @@ public:
     // ---- 成就检测（v2） ----
     // 遍历未解锁成就，条件全过 → 置 flag；返回本次新解锁的成就名（供反馈）
     std::vector<std::string> checkAchievements();
+    int unlockedAchievementCount() const;
+    bool redeemAchievementCode(const std::string& code);
 
 private:
     void wireSubscriptions(); // EventBus 订阅（Observer 模式的接线处）

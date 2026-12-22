@@ -1,0 +1,42 @@
+// C03  玺  把玩家状态组合成一体
+// 玩家集中持有钱包、体力、背包等对象。目标和收入统计从实际交易与学期进度获取信息，供结算和显示使用。
+// 自测  区分现金、持有物品和累计收入，解释卖出后哪几项改变。
+#include "player/GoalTracker.h"
+
+#include "core/ConfigManager.h"
+#include "core/GameContext.h"
+#include "player/Energy.h"
+#include "player/Inventory.h"
+#include "player/Player.h"
+#include "player/TradeSystem.h"
+#include "story/NpcSystem.h"
+#include "time/TimeSystem.h"
+
+GoalSnapshot GoalTracker::snapshot(const GameContext& ctx) const {
+    GoalSnapshot s;
+    const BalanceDef& b = ctx.config.balance();
+
+    // 先查看当前现金。
+    s.cash = ctx.player->wallet().get();
+    // 再计算背包物品的估计价值。
+    s.inventoryValue = ctx.trade->estimatePortfolioValue(ctx);  // 别重写公式
+    // 两项相加。如果现金 70，背包值 30，这里就填 100。
+    s.totalAssets = s.cash + s.inventoryValue;
+    s.targetMoney = b.targetMoney;
+
+    s.studyScore = ctx.player->studyScore();
+    s.passScore = b.passScore;
+    s.failed = ctx.player->study().failed();
+    s.maxAffinity = ctx.npcs->maxAffinity();
+
+    s.week = ctx.time->week();
+    s.weeks = b.weeks;
+    s.day = ctx.time->day();
+    s.hour = ctx.time->hour();
+
+    s.stamina = ctx.player->energy().get();
+    s.staminaMax = ctx.player->energy().max();
+    s.slotsUsed = ctx.player->inventory().usedSlots();
+    s.slotsMax = ctx.player->inventory().capacity();
+    return s;
+}

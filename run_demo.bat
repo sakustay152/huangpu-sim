@@ -1,12 +1,12 @@
 @echo off
-REM ============================================
-REM Run the game demo (interactive)
-REM Scripted regression: huangpu_sim.exe < demo_input.txt
-REM ============================================
-cd /d "%~dp0build"
-if not exist huangpu_sim.exe (
-    echo [ERROR] huangpu_sim.exe not found. Run build.bat at project root first.
-    pause
-    exit /b 1
-)
-huangpu_sim.exe
+setlocal
+cd /d "%~dp0"
+if exist "build\huangpu_gui.exe" goto direct
+if exist "build-vs\Release\huangpu_gui.exe" goto cmake
+call build.bat
+if errorlevel 1 exit /b 1
+:direct
+start "" "build\huangpu_gui.exe"
+exit /b 0
+:cmake
+start "" "build-vs\Release\huangpu_gui.exe"

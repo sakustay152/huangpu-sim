@@ -1,3 +1,10 @@
+// 功能导读  spendHours 记录用时和类别，advanceDay 专门推进日期。翻周时先留住上一周的学习状态，供结算使用。
+// 跨文件追踪  F11。按编号在工程内搜索，或打开根目录的「从功能读源码.html」。
+// 配套文件  include/time/TimeSystem.h
+//
+// C04  玺  让多种输入调用相同行动
+// 解析时识别商品、方向和数量，执行时读取最新状态。时间对象负责记录消耗和日期变化，界面负责收集请求。
+// 自测  比较指定数量、买满和数量为零的订单，找到各自停止的位置。
 #include "time/TimeSystem.h"
 
 #include "core/ConfigManager.h"
@@ -28,7 +35,9 @@ std::string TimeSystem::clockText() const {
 
 bool TimeSystem::advanceDay() {
     bool weekRolled = false;
+    // F11.04  先保存本周学习状态，再推进星期。星期用 0 到 6 表示，超过 6 归零并把周数加一。
     lastWeekStudied_ = studiedThisWeek_;
+    // 换日时先把星期的数字加 1。
     ++day_;
     if (day_ > 6) {
         day_ = 0;
@@ -36,6 +45,7 @@ bool TimeSystem::advanceDay() {
         studiedThisWeek_ = false;
         weekRolled = true;
     }
+    // 再把时钟拨回起床时间。
     hour_ = kWakeHour;
     return weekRolled;
 }

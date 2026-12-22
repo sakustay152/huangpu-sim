@@ -1,0 +1,471 @@
+#include "stock/StockSystem.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <cstdio>
+
+#include "core/ConfigManager.h"
+#include "core/GameContext.h"
+#include "core/Random.h"
+#include "player/Player.h"
+#include "story/StoryFlags.h"
+#include "util/JsonUtil.h"
+
+namespace {
+std::string fmtPrice(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.2f", v);
+    return buf;
+}
+}
+
+StockSystem::StockSystem(const ConfigManager& cfg, Random& rng)
+    : cfg_(cfg),
+      rng_(rng),
+      stockRng_(rng.next()),
+      price_(cfg.balance().stockStartPrice) {
+    StockBar first;
+    first.o = first.h = first.l = first.c = price_;
+    bars_.push_back(first);
+}
+
+double StockSystem::price() const { return price_; }
+const std::vector<StockBar>& StockSystem::bars() const { return bars_; }
+int StockSystem::shares() const { return shares_; }
+double StockSystem::avgCost() const { return shares_ > 0 ? costBasis_ / shares_ : 0.0; }
+double StockSystem::costBasis() const { return costBasis_; }
+long long StockSystem::loan() const { return loan_; }
+int StockSystem::leverage() const { return cfg_.balance().stockLeverages[leverageIndex_]; }
+double StockSystem::positionValue() const { return shares_ * price_; }
+double StockSystem::equity() const { return positionValue() - static_cast<double>(loan_); }
+double StockSystem::unrealizedPnl() const { return positionValue() - costBasis_; }
+int StockSystem::holdBars() const { return holdBars_; }
+int StockSystem::circuitBreakerBars() const { return breaker_; }
+int StockSystem::roundTrips() const { return roundTrips_; }
+int StockSystem::wins() const { return wins_; }
+int StockSystem::losses() const { return losses_; }
+long long StockSystem::totalFees() const { return totalFees_; }
+long long StockSystem::realizedTotal() const { return realizedTotal_; }
+const std::vector<int>& StockSystem::leverageOptions() const { return cfg_.balance().stockLeverages; }
+const std::string& StockSystem::notice() const { return notice_; }
+
+int StockSystem::marginCallLevel() const {
+    if (shares_ <= 0 || principal_ <= 0) return 0;
+    const double r = equity() / principal_;
+    if (r <= 0.35) return 2;
+    if (r <= 0.60) return 1;
+    return 0;
+}
+
+double StockSystem::effectiveFailProb(const GameContext& ctx) const {
+    const BalanceDef& b = cfg_.balance();
+    double p = b.stockFailProb - ctx.player->stockSkill() * b.stockSkillFactor;
+    p = std::max(p, b.stockSkillFailFloor);
+    if (ctx.player->energy().isLow()) p += b.staminaLowFailBonus;
+    return std::min(p, 0.95);
+}
+
+void StockSystem::rollRegime() {
+    regime_ = static_cast<int>(stockRng_.next() % 3);
+    regimeBars_ = 8 + static_cast<int>(stockRng_.next() % 12);
+}
+
+void StockSystem::onTick(GameContext& ctx) {
+    const BalanceDef& b = cfg_.balance();
+    bool holding = shares_ > 0;
+    double failP = holding ? effectiveFailProb(ctx) : 0.5;
+    if (holding && ctx.player->stockSkill() >= b.stockSkillInsider) failP *= 0.8;
+    if (regimeBars_ <= 0) rollRegime();
+    --regimeBars_;
+    const double volMult = b.stockRegimeVol[static_cast<std::size_t>(regime_)] *
+                           (breaker_ > 0 ? b.stockBreakerVolFactor : 1.0);
+    if (breaker_ > 0) --breaker_;
+
+    notice_.clear();
+
+    StockBar bar;
+    bar.o = price_;
+    bar.h = price_;
+    bar.l = price_;
+    double p = price_;
+    for (int i = 0; i < b.stockIntraSteps; ++i) {
+        double drift;
+        if (holding) {
+            drift = stockRng_.chance(failP)
+                        ? -stockRng_.uniform(b.stockVolMin, b.stockVolMax)
+                        : +stockRng_.uniform(b.stockVolMin, b.stockVolMax);
+        } else {
+            drift = (stockRng_.chance(0.5) ? 1.0 : -1.0) *
+                    stockRng_.uniform(b.stockVolMin * 0.4, b.stockVolMax * 0.5);
+        }
+        drift *= volMult;
+        p = std::clamp(p * (1.0 + drift), 0.5, 999.0);
+        bar.h = std::max(bar.h, p);
+        bar.l = std::min(bar.l, p);
+    }
+    if (stockRng_.chance(b.stockCrashProb)) {
+        p = std::clamp(p * (1.0 - b.stockCrashDrop), 0.5, 999.0);
+        bar.h = std::max(bar.h, p);
+        bar.l = std::min(bar.l, p);
+    }
+    if (stockRng_.chance(b.stockBoomProb)) {
+        p = std::clamp(p * (1.0 + b.stockBoomRise), 0.5, 999.0);
+        bar.h = std::max(bar.h, p);
+        bar.l = std::min(bar.l, p);
+    }
+    const double hiLim = bar.o * (1.0 + b.stockPriceLimit);
+    const double loLim = std::max(0.5, bar.o * (1.0 - b.stockPriceLimit));
+    p = std::clamp(p, loLim, hiLim);
+    bar.h = std::min(bar.h, hiLim);
+    bar.l = std::max(bar.l, loLim);
+    const double chg = p / bar.o - 1.0;
+    if (std::fabs(chg) >= b.stockBreakerThreshold) {
+        breaker_ = b.stockBreakerBars;
+        notice_ += "【熔断】单根波动超 " +
+                   std::to_string(static_cast<int>(b.stockBreakerThreshold * 100)) +
+                   "%，进入冷静期（后续波动减半）！";
+        if (holding) ctx.flags->set("circuit_survivor");
+    }
+    if (holding && ctx.player->stockSkill() >= b.stockIndicatorSkill2 &&
+        stockRng_.chance(0.30)) {
+        if (!notice_.empty()) notice_ += " ｜ ";
+        notice_ += chg >= 0.04 ? "🕵 庄家动向：主力资金进场，跟庄要快跑得更快！"
+                 : chg <= -0.04 ? "🕵 庄家动向：主力出货迹象，小心接盘！"
+                                : "🕵 庄家动向：多空胶着，庄家在观望。";
+    }
+    if (holding) ++holdBars_;
+    step(ctx, p, bar);
+}
+
+void StockSystem::onNewDay(GameContext& ctx) {
+    const BalanceDef& b = cfg_.balance();
+    if (!stockRng_.chance(b.stockGapChance)) return;
+    const double gap = stockRng_.uniform(-b.stockGapMax, b.stockGapMax);
+    if (std::fabs(gap) < 0.003) return;
+    double target = price_ * (1.0 + gap);
+    const double hiLim = price_ * (1.0 + b.stockPriceLimit);
+    const double loLim = std::max(0.5, price_ * (1.0 - b.stockPriceLimit));
+    target = std::clamp(target, loLim, hiLim);
+    notice_.clear();
+    StockBar bar;
+    bar.o = price_;
+    bar.h = std::max(price_, target);
+    bar.l = std::min(price_, target);
+    bar.c = target;
+    static const char* good[] = {
+        "文旅节开幕，景区客流创新高",
+        "浦江夜游项目获批，营收预期上调",
+        "机构调研频次翻倍，评级上调",
+        "周边地产回暖，带动文旅消费",
+    };
+    static const char* bad[] = {
+        "台风预警，景区临时闭园",
+        "周边施工扰民，口碑评分下滑",
+        "淡季客流不及预期，营收承压",
+        "大股东减持公告，市场情绪转弱",
+    };
+    notice_ = gap > 0 ? std::string("📰 盘前快讯（利好）：") + good[stockRng_.next() % 4]
+                      : std::string("📰 盘前快讯（利空）：") + bad[stockRng_.next() % 4];
+    step(ctx, target, bar);
+}
+
+void StockSystem::applyExternalShock(GameContext& ctx, double mult) {
+    if (mult <= 0.0) mult = 0.1;
+    double target = std::clamp(price_ * mult, 0.5, 999.0);
+    notice_.clear();
+    StockBar bar;
+    bar.o = price_;
+    bar.h = std::max(price_, target);
+    bar.l = std::min(price_, target);
+    bar.c = target;
+    step(ctx, target, bar);
+}
+
+double StockSystem::maybeDividend(GameContext& ctx) {
+    const BalanceDef& b = cfg_.balance();
+    if (shares_ <= 0 || price_ <= 0.5 || !stockRng_.chance(b.stockDivChance)) return 0.0;
+    const double rate = stockRng_.uniform(b.stockDivMin, b.stockDivMax);
+    const double cash = std::floor(shares_ * price_ * rate);
+    if (cash <= 0) return 0.0;
+    const double exPrice = std::max(0.5, price_ * (1.0 - rate));
+    notice_.clear();
+    StockBar bar;
+    bar.o = price_;
+    bar.h = price_;
+    bar.l = exPrice;
+    bar.c = exPrice;
+    price_ = exPrice;
+    step(ctx, exPrice, bar);
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "【分红】每股派息 %.1f%%，派现 ¥%lld（股价同步除息回落）",
+                  rate * 100, static_cast<long long>(cash));
+    if (notice_.empty()) notice_ = buf;
+    else notice_ += " ｜ " + std::string(buf);
+    return cash;
+}
+
+void StockSystem::step(GameContext& ctx, double close, const StockBar& bar) {
+    price_ = std::round(close * 100.0) / 100.0;
+    StockBar fixed = bar;
+    fixed.c = price_;
+    fixed.h = std::round(std::max(fixed.h, price_) * 100.0) / 100.0;
+    fixed.l = std::round(std::min(fixed.l, price_) * 100.0) / 100.0;
+    const double oRef = std::max(fixed.o, 0.01);
+    const double amp = std::fabs(fixed.c - fixed.o) / oRef;
+    fixed.v = std::floor(4000.0 + amp * 90000.0 + (shares_ > 0 ? 3500.0 : 0.0) +
+                         stockRng_.uniform(0.0, 6000.0));
+    bars_.push_back(fixed);
+    if (bars_.size() > static_cast<std::size_t>(cfg_.balance().stockBarsKeep))
+        bars_.erase(bars_.begin());
+    if (shares_ > 0 && equity() <= 0.0) liquidate(ctx);
+    ctx.updateBankruptcyFlag();
+}
+
+void StockSystem::liquidate(GameContext& ctx) {
+    int proceeds = static_cast<int>(std::llround(positionValue()));
+    long long debt = loan_;
+    ctx.player->wallet().add(proceeds);
+    ctx.player->wallet().charge(static_cast<int>(debt));
+    notice_ = "【爆仓】持仓净值 ≤ 0，强制平仓！回款 ¥" + std::to_string(proceeds) +
+              "，偿还融资 ¥" + std::to_string(debt) +
+              "（自有本金 ¥" + std::to_string(static_cast<long long>(std::llround(principal_))) +
+              " 全部损失）";
+    roundTrips_++;
+    losses_++;
+    const long long loss = proceeds - debt - std::llround(principal_);
+    realizedTotal_ += loss;
+    ctx.player->addIncomeStock(loss);
+    ctx.updateBankruptcyFlag();
+    holdBars_ = 0;
+    shares_ = 0;
+    costBasis_ = 0.0;
+    principal_ = 0.0;
+    loan_ = 0;
+}
+StockBuyQuote StockSystem::quoteBuy(int yuan) const {
+    StockBuyQuote q;
+    if (yuan <= 0 || !(price_ > 0)) return q;
+    const double quantity = std::floor(static_cast<double>(yuan) * leverage() / price_ + 1e-10);
+    const auto& b = cfg_.balance();
+    const int limit = std::numeric_limits<int>::max();
+    if (quantity > limit - shares_ || (quantity + shares_) * price_ > limit) {
+        q.tooLarge = true;
+        return q;
+    }
+    q.shares = static_cast<int>(quantity);
+    if (q.shares == 0) return q;
+    q.value = static_cast<int>(std::llround(q.shares * price_));
+    q.commission = std::max(b.stockMinFee, static_cast<int>(std::llround(q.value * b.stockCommissionRate)));
+    const int own = std::min(q.value, yuan);
+    if (own > limit - q.commission) { q.tooLarge = true; return q; }
+    q.cash = own + q.commission;
+    q.loan = q.value - own;
+    return q;
+}
+
+int StockSystem::maxBuyBudget(int cash) const {
+    int lo = 0, hi = std::max(0, cash);
+    while (lo < hi) {
+        const int mid = lo + static_cast<int>((static_cast<long long>(hi) - lo + 1) / 2);
+        const auto q = quoteBuy(mid);
+        if (!q.tooLarge && q.cash <= cash) lo = mid;
+        else hi = mid - 1;
+    }
+    return quoteBuy(lo).shares > 0 ? lo : 0;
+}
+
+StockSaleQuote StockSystem::quoteSale(int shares, double price) const {
+    if (shares <= 0) return {};
+    const auto& b = cfg_.balance();
+    const double gross = shares * price;
+    StockSaleQuote q;
+    q.commission = std::max<long long>(b.stockMinFee, std::llround(gross * b.stockCommissionRate));
+    q.stamp = std::max<long long>(b.stockMinFee, std::llround(gross * b.stockStampTax));
+    q.proceeds = std::max(0LL, std::llround(gross) - q.commission - q.stamp);
+    return q;
+}
+
+TradeResult StockSystem::buy(GameContext& ctx, int yuan) {
+    const auto q = quoteBuy(yuan);
+    if (yuan <= 0) return {false, "请输入正整数金额。", 0};
+    if (q.tooLarge) return {false, "订单金额超过单笔上限。", 0};
+    if (!q.shares) return {false, "金额不足一股。现价 ¥" + fmtPrice(price_), 0};
+    if (!ctx.player->wallet().canAfford(q.cash))
+        return {false, "现金不足。本单共需 ¥" + std::to_string(q.cash) +
+                       "，含佣金 ¥" + std::to_string(q.commission) + "。", 0};
+    const int stamina = cfg_.balance().staminaStockCost;
+    if (!ctx.player->energy().spend(stamina))
+        return {false, "体力不足。交易需要 " + std::to_string(stamina) + " 点体力。", 0};
+
+    const int sharesNew = q.shares, cost = q.value, borrowed = q.loan;
+    const int fee = q.commission, outlay = q.cash - fee, lev = leverage();
+    ctx.player->wallet().spend(q.cash);
+    if (lev >= 2) ctx.flags->set("lever_used");
+    ctx.flags->set("stock_traded");
+    loan_ += borrowed;
+    costBasis_ += cost;
+    principal_ += outlay + fee;
+    shares_ += sharesNew;
+    totalFees_ += fee;
+    ctx.updateBankruptcyFlag();
+    return {true, "买入 SHU x" + std::to_string(sharesNew) + "（杠杆 x" + std::to_string(lev) +
+                      "）实付 ¥" + std::to_string(outlay + fee) +
+                      "（含佣金 ¥" + std::to_string(fee) + "）" +
+                      (borrowed > 0 ? "，融资 ¥" + std::to_string(borrowed) : ""), outlay};
+}
+
+TradeResult StockSystem::sellAll(GameContext& ctx) {
+    if (shares_ <= 0) return {false, "空仓，没什么可卖的", 0};
+    const BalanceDef& b = cfg_.balance();
+    if (!ctx.player->energy().spend(b.staminaStockCost))
+        return {false, "体力不支…（需要 " + std::to_string(b.staminaStockCost) + " 点体力）", 0};
+
+    int heldShares = shares_;
+    const auto sale = quoteSale(heldShares, price_);
+    const int fee = static_cast<int>(sale.commission + sale.stamp);
+    const int proceeds = static_cast<int>(sale.proceeds);
+    long long debt = loan_;
+    long long principal = static_cast<long long>(std::llround(principal_));
+
+    ctx.player->wallet().add(proceeds);
+    if (debt > 0) ctx.player->wallet().charge(static_cast<int>(debt));
+    long long net = static_cast<long long>(proceeds) - debt;
+    long long pnl = net - principal;
+
+    roundTrips_++;
+    if (pnl >= 0) wins_++; else losses_++;
+    realizedTotal_ += pnl;
+    ctx.player->addIncomeStock(pnl);
+    totalFees_ += fee;
+    holdBars_ = 0;
+    if (principal > 0 && static_cast<double>(pnl) / static_cast<double>(principal) >= 0.5)
+        ctx.flags->set("diamond_hands");
+
+    shares_ = 0;
+    costBasis_ = 0.0;
+    principal_ = 0.0;
+    loan_ = 0;
+    ctx.updateBankruptcyFlag();
+
+    std::string msg = "清仓 SHU x" + std::to_string(heldShares) + "，回款 ¥" +
+                      std::to_string(proceeds) +
+                      (debt > 0 ? "，偿还融资 ¥" + std::to_string(debt) : "") +
+                      "，净入 ¥" + std::to_string(net);
+    if (pnl >= 0) msg += "（盈利 ¥" + std::to_string(pnl) + "）";
+    else msg += "（亏损 ¥" + std::to_string(-pnl) + "）";
+    msg += "｜佣金+印花税 ¥" + std::to_string(fee);
+    return {true, msg, proceeds};
+}
+
+TradeResult StockSystem::cycleLeverage() {
+    const auto& options = leverageOptions();
+    const auto next = (leverageIndex_ + 1) % options.size();
+    return setLeverage(options[next]);
+}
+
+TradeResult StockSystem::setLeverage(int lev) {
+    const auto& opts = cfg_.balance().stockLeverages;
+    auto it = std::find(opts.begin(), opts.end(), lev);
+    if (it == opts.end()) return {false, "不支持的杠杆倍数", 0};
+    if (shares_ > 0) return {false, "有持仓不能改杠杆，先清仓", 0};
+    leverageIndex_ = static_cast<int>(it - opts.begin());
+    return {true, "杠杆切换为 x" + std::to_string(lev) + "（融资炒股，爆仓自负）", 0};
+}
+
+long long StockSystem::weeklyInterest(long long debt) const {
+    if (debt <= 0) return 0;
+    const BalanceDef& b = cfg_.balance();
+    const int lev = leverage();
+    double rate = b.stockLoanWeeklyRate;
+    if (lev >= 5) rate = b.stockLoanRateX5;
+    else if (lev >= 2) rate = b.stockLoanRateX2;
+    return std::max(1LL, std::llround(debt * rate));
+}
+
+long long StockSystem::chargeWeeklyInterest() {
+    const auto interest = weeklyInterest(loan_);
+    loan_ += interest;
+    return interest;
+}
+
+Json StockSystem::toJson() const {
+    Json bars = Json::array();
+    for (const auto& b : bars_)
+        bars.push_back(Json{{"o", b.o}, {"h", b.h}, {"l", b.l}, {"c", b.c}, {"v", b.v}});
+    return Json{
+        {"price", price_},
+        {"bars", bars},
+        {"shares", shares_},
+        {"costBasis", costBasis_},
+        {"principal", principal_},
+        {"loan", loan_},
+        {"leverageIndex", leverageIndex_},
+        {"regime", regime_},
+        {"regimeBars", regimeBars_},
+        {"breaker", breaker_},
+        {"holdBars", holdBars_},
+        {"roundTrips", roundTrips_},
+        {"wins", wins_},
+        {"losses", losses_},
+        {"totalFees", totalFees_},
+        {"realizedTotal", realizedTotal_},
+        {"rng", stockRng_.toJson()},
+    };
+}
+
+void StockSystem::fromJson(const Json& j) {
+    price_ = ju::getOr(j, "price", price_);
+    bars_.clear();
+    if (j.contains("bars") && j["bars"].is_array()) {
+        for (const auto& e : j["bars"]) {
+            StockBar b;
+            b.o = ju::getOr(e, "o", price_);
+            b.h = ju::getOr(e, "h", price_);
+            b.l = ju::getOr(e, "l", price_);
+            b.c = ju::getOr(e, "c", price_);
+            b.v = ju::getOr(e, "v", 0.0);
+            if (!bars_.empty()) b.o = bars_.back().c;
+            bars_.push_back(b);
+        }
+    } else if (j.contains("history") && j["history"].is_array()) {
+        for (const auto& p : j["history"]) {
+            StockBar b;
+            double c = p.get<double>();
+            b.o = bars_.empty() ? c : bars_.back().c;
+            b.h = std::max(b.o, c);
+            b.l = std::min(b.o, c);
+            b.c = c;
+            bars_.push_back(b);
+        }
+    }
+    if (bars_.empty()) {
+        StockBar b;
+        b.o = b.h = b.l = b.c = price_;
+        bars_.push_back(b);
+    }
+    price_ = bars_.back().c;
+    shares_ = ju::getOr(j, "shares", shares_);
+    costBasis_ = ju::getOr(j, "costBasis", costBasis_);
+    principal_ = ju::getOr(j, "principal", principal_);
+    loan_ = ju::getOr(j, "loan", loan_);
+    leverageIndex_ = ju::getOr(j, "leverageIndex", leverageIndex_);
+    regime_ = ju::getOr(j, "regime", regime_);
+    regimeBars_ = ju::getOr(j, "regimeBars", regimeBars_);
+    breaker_ = ju::getOr(j, "breaker", breaker_);
+    holdBars_ = ju::getOr(j, "holdBars", holdBars_);
+    roundTrips_ = ju::getOr(j, "roundTrips", roundTrips_);
+    wins_ = ju::getOr(j, "wins", wins_);
+    losses_ = ju::getOr(j, "losses", losses_);
+    totalFees_ = ju::getOr(j, "totalFees", totalFees_);
+    realizedTotal_ = ju::getOr(j, "realizedTotal", realizedTotal_);
+    if (leverageIndex_ < 0 ||
+        leverageIndex_ >= static_cast<int>(cfg_.balance().stockLeverages.size()))
+        leverageIndex_ = 0;
+    if (regime_ < 0 || regime_ > 2) regime_ = 1;
+    if (shares_ < 0) shares_ = 0;
+    if (loan_ < 0) loan_ = 0;
+    if (costBasis_ < 0) costBasis_ = 0.0;
+    if (principal_ < 0) principal_ = 0.0;
+    if (j.contains("rng")) stockRng_.fromJson(j["rng"]);
+}

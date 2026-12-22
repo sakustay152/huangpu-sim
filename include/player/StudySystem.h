@@ -1,3 +1,9 @@
+// 功能导读  一次自习只处理本次分数和模式。周末再根据学习记录、周次和成绩生成结算结果。
+// 配套文件  src/player/StudySystem.cpp
+//
+// C07  玺  让工作与学习各自处理条件
+// 工作按地点、人物好感与体力结算报酬，学习记录平时分与本周投入。周末再处理学习衰减和考试结果。
+// 自测  把有自习和无自习的两周并排，对照结算前后的分数。
 #pragma once
 // ============================================================
 // [player/StudySystem] 学业（组员 C）
@@ -15,6 +21,7 @@ class EnergySystem;
 enum class StudyMode { Normal, AllNighter };
 
 struct StudyWeekOutcome {
+    // 学习也有自己的结果记录，decay 记没学习扣了几分。
     int decay = 0;              // 本周没学习扣的分
     bool midtermWarn = false;   // 第 8 周 < 50
     bool examHeld = false;      // 期末考试已举行（第 18 周）

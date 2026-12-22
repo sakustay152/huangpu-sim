@@ -1,3 +1,9 @@
+// 功能导读  从文件读到 JSON 后，仍需由调用者检查字段意义。比较可缺省参数和必须存在的编号怎么处理。
+// 配套文件  src/util/JsonUtil.cpp
+//
+// A11  林  统一处理文本和数据转换
+// 把读文件、获取字段和清理输入分别放进工具函数。调用者决定哪些缺失值可用默认值，哪些必须拒绝。
+// 自测  试读一段首尾带空格的输入，再找无效数字的处理分支。
 #pragma once
 // ============================================================
 // [util/JsonUtil] JSON 读写工具（组长 A 维护）
@@ -14,6 +20,7 @@ namespace ju {
 template <typename T>
 T getOr(const Json& j, const char* key, T def) {
     auto it = j.find(key);
+    // 如果缺少某一项或其值为空，就用事先说好的备用值。
     if (it == j.end() || it->is_null()) return def;
     try {
         return it->get<T>();

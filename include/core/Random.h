@@ -1,3 +1,9 @@
+// 功能导读  相同种子便于从头复现实验。想从存档中间继续，还要恢复已走到哪一步，参看 SaveManager::loadGame。
+// 配套文件  src/core/Random.cpp
+//
+// A12  林  读档失败后保留当前进度
+// 先构造候选对局，恢复各对象和随机状态。所有检查通过后才接管候选局，异常时恢复原先的随机状态。
+// 自测  用测试中的损坏数据回退，再比较原局余额和下一次随机结果。
 #pragma once
 // ============================================================
 // [core/Random] 可复现随机数（组长 A 维护）
@@ -12,6 +18,7 @@
 
 class Random {
 public:
+    // 随机数从一个叫 seed 的起点开始。
     explicit Random(std::uint64_t seed = 20260901ull) : state_(seed ? seed : 1) {}
 
     void reseed(std::uint64_t seed) { state_ = seed ? seed : 1; }

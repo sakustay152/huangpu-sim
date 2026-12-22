@@ -1,3 +1,9 @@
+// 功能导读  读配置时先建立定义，再核对互相引用的编号。例如 social.json 里的礼物要能关联到 goods.json 的商品。
+// 配套文件  src/core/ConfigManager.cpp
+//
+// A02  林  把数据的类型先定下来
+// 同一种商品在不同地点会有不同的价格系数。商品定义保存编号、占格和限购等字段，配置管理器用编号提供查询。
+// 自测  找二手教材的编号，区分显示名称与程序用的标识。
 #pragma once
 // ============================================================
 // [core/ConfigManager] 配置管理器（组长 A 维护）
@@ -16,6 +22,7 @@ class ConfigManager {
 public:
     explicit ConfigManager(const std::string& dataDir); // 解析失败抛 std::runtime_error
 
+    // balance() 让别处查看当前配置。实际开局还要看读进来的配置文件。
     const BalanceDef& balance() const { return balance_; }
 
     const std::vector<GoodsDef>& goods() const { return goods_; }

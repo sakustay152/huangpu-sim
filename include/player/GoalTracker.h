@@ -1,3 +1,9 @@
+// 功能导读  从一份快照看多个对象怎样配合。资产来自现金与背包估值，学习状态和体力则各自向对应对象查询。
+// 配套文件  src/player/GoalTracker.cpp
+//
+// C03  玺  把玩家状态组合成一体
+// 玩家集中持有钱包、体力、背包等对象。目标和收入统计从实际交易与学期进度获取信息，供结算和显示使用。
+// 自测  区分现金、持有物品和累计收入，解释卖出后哪几项改变。
 #pragma once
 // ============================================================
 // [player/GoalTracker] 目标进度快照（组员 C）
@@ -10,6 +16,7 @@ class GameContext;
 struct GoalSnapshot {
     int cash = 0;
     int inventoryValue = 0;
+    // totalAssets 记录目标页面所用的资产总数。
     int totalAssets = 0;
     int targetMoney = 0;
     int studyScore = 0;

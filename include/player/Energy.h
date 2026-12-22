@@ -1,3 +1,9 @@
+// 功能导读  当前值和上限要分开。消耗时检查是否足够，恢复时受上限限制，熬夜昏迷还可能降低上限。
+// 配套文件  src/player/Energy.cpp
+//
+// C01  玺  管理钱和体力的边界
+// 钱包和体力对象分别封装增减规则。普通消费先检查余额，强制结算有独立路径。体力恢复不能超过当前上限。
+// 自测  体力九十八时恢复八点，比较显示值和实际增加量。
 #pragma once
 // ============================================================
 // [player/Energy] 体力系统（组员 C 主责的 EnergySystem 轻量回归版）
@@ -13,6 +19,7 @@ class EnergySystem : public ISaveable {
 public:
     explicit EnergySystem(const ConfigManager& cfg);
 
+    // 用 get 可以查看体力。体力和钱包分别记录。
     int get() const { return stamina_; }
     int max() const { return max_; }
     bool isLow() const;    // 低于阈值（炒股失败概率上升）
@@ -39,6 +46,7 @@ public:
     void fromJson(const Json& j) override;
 
 private:
+    const int baseMax_; // 初始体力上限，读档时校验保存的上限
     int max_;
     int lowThreshold_;
     int stamina_;

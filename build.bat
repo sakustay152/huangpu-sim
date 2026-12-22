@@ -1,60 +1,49 @@
 @echo off
-REM ============================================================
-REM One-click build (MSVC direct, no CMake needed)
-REM Output in build\: huangpu_sim.exe / huangpu_simulate.exe / huangpu_tests.exe
-REM ============================================================
 setlocal
-REM Auto-detect MSVC across team machines (first hit wins)
-set "VSDIR="
-for %%p in ("D:\visual studio\produce" "D:\VisualStudio\Community_2026" "C:\Program Files\Microsoft Visual Studio\2022\Community") do (
-    if not defined VSDIR if exist "%%~p\VC\Auxiliary\Build\vcvars64.bat" set "VSDIR=%%~p"
-)
-if not defined VSDIR (
-    echo [ERROR] MSVC toolchain not found, edit VSDIR candidates in this script.
-    exit /b 1
-)
+cd /d "%~dp0"
+REM Use the active developer prompt or locate Visual Studio automatically.
+where cl.exe >nul 2>&1 && goto ready
+set "FINDER=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%FINDER%" goto missing
+for /f "usebackq delims=" %%V in (`"%FINDER%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%V"
+if not defined VSROOT goto missing
+call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" >nul
+if errorlevel 1 goto fail
 
-call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] vcvars64 init failed
-    exit /b 1
-)
+:ready
+if not exist build\obj mkdir build\obj
+set "FLAGS=/nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party /Fobuild\obj\"
+REM Use relative paths so a Chinese project folder also works.
+(for /d %%D in (src\*) do for %%F in ("%%D\*.cpp") do echo "%%~F") >build\sources.rsp
+(for /d %%D in (src\*) do for %%F in ("%%D\*.cpp") do echo "build\obj\%%~nF.obj") >build\objects.rsp
+echo [1/3] Compiling the shared game rules ...
+cl %FLAGS% /c @build\sources.rsp
+if errorlevel 1 goto fail
+lib /nologo /out:build\huangpu_core.lib @build\objects.rsp
+if errorlevel 1 goto fail
 
-if not exist build mkdir build
-del /q build\*.obj build\*.exe build\*.lib 2>nul
+echo [2/3] Linking game, simulator, lessons and tests ...
+call :link simulate main\main_simulate.cpp || goto fail
+call :link learn tests\learn_by_role.cpp || goto fail
+call :link tests tests\test_main.cpp || goto fail
+call :link economy_tests tests\economy_tests.cpp || goto fail
+call :link social_tests tests\social_tests.cpp || goto fail
+call :link gui main\main_gui.cpp main\GuiAudio.cpp || goto fail
 
-REM ---- response file: src\*.cpp ----
-set "RSP=build\sources.rsp"
-type nul > %RSP%
-for /r src %%f in (*.cpp) do @echo "%%f">>%RSP%
-
-echo [1/3] Compiling rule layer (src/ -> static lib) ...
-cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party /c @%RSP%
-if errorlevel 1 goto :fail
-move /y *.obj build\ >nul
-lib /nologo /out:build\huangpu_core.lib build\*.obj
-if errorlevel 1 goto :fail
-
-echo [2/3] Linking game and simulator ...
-cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party main\main_console.cpp build\huangpu_core.lib /Fe:build\huangpu_sim.exe
-if errorlevel 1 goto :fail
-del /q main_console.obj 2>nul
-cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party main\main_simulate.cpp build\huangpu_core.lib /Fe:build\huangpu_simulate.exe
-if errorlevel 1 goto :fail
-del /q main_simulate.obj 2>nul
-
-echo [3/3] Building tests ...
-cl /nologo /std:c++17 /utf-8 /EHsc /W3 /O2 /Iinclude /Ithird_party tests\test_main.cpp build\huangpu_core.lib /Fe:build\huangpu_tests.exe
-if errorlevel 1 goto :fail
-del /q test_main.obj 2>nul
-
-echo.
-echo Build OK. Run:
-echo   cd build  then  huangpu_sim.exe        (game demo)
-echo   cd build  then  huangpu_simulate.exe   (headless simulator)
-echo   cd build  then  huangpu_tests.exe      (rule tests)
+echo [3/3] Copying runtime data ...
+xcopy /E /I /Y data build\data >nul
+if errorlevel 1 goto fail
+echo Build OK. Start learn.bat for lessons or build\huangpu_gui.exe for the game.
 exit /b 0
 
+:link
+cl %FLAGS% %2 %3 build\huangpu_core.lib /Fe:build\huangpu_%1.exe
+exit /b %errorlevel%
+
+:missing
+echo Install Visual Studio with Desktop development with C++, then try again.
+exit /b 1
+
 :fail
-echo [ERROR] Build failed
+echo [ERROR] Build failed. See the first error above.
 exit /b 1

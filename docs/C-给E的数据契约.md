@@ -1,6 +1,8 @@
-# C → E 数据契约（SFML 版）
+# C → E 数据契约（主窗口）
 
-> 维护：组员 C（`player/GoalTracker`）。对接：组员 E（SFML UI）。
+**一起复测 B、C。** 界面用已有商品信息展示可买数，确认成交时由 `TradeSystem::buy` 根据当前地点、库存、限额、背包和现金重新计算。详见 [TradeSystem.cpp 第 78 行](../src/player/TradeSystem.cpp#L78)。下文是最初的协作约定。
+
+> 维护：组员 C（`player/GoalTracker`）。对接：组员 E（Win32 窗口）。
 > 原则：**E 只读、C 只算**。E 不自己算总资产，也不判结局；结局归 D 的 `EndingJudge`。
 > 快照入口：`GoalTracker::snapshot(const GameContext&) const` → `GoalSnapshot`（纯只读，不改任何状态）。
 
@@ -51,7 +53,7 @@
 | `TradeCompletedEvent` | `TradeSystem` | 现金 / 背包 / 总资产 / 交易流水 |
 | `ActionTakenEvent` | `Session` | 行动点 / 体力 / 时间 / 全部目标数值 |
 | `WeekStartedEvent` | `WeekSettlement`、`GameContext::initNewGame` | 周数 / 行动点 / 行情 / 周报 |
-| `EndingDecidedEvent` | `Game` | 切结局画面（此时不要再用快照推断结局） |
+| `EndingDecidedEvent` | `GuiApp` | 切结局画面（此时不要再用快照推断结局） |
 
 ## 4. 禁止事项
 

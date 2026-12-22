@@ -1,3 +1,9 @@
+// 功能导读  runOne 管一局，runGames 重复建局，writeCsv 保存结果。每局重建对局对象可以隔离上一次的状态。
+// 配套文件  src/simulate/SimulationRunner.cpp
+//
+// A14  林  从一次模拟生成整学期记录
+// 给策略相同的一组种子，每局独立初始化。期末汇总现金、背包估值、成绩和不同事件的作答数。
+// 自测  按策略和种子查一行记录，确认现金加背包估值才是这里比较的总资产。
 #pragma once
 // ============================================================
 // [simulate/SimulationRunner] headless 模拟器（组长 A）
@@ -14,11 +20,13 @@ struct SimGameResult {
     std::uint64_t seed = 0;
     std::string strategy;
     std::string endingId;
+    // 每一局结果里都有一个位置记录最后剩余的现金。
     int finalCash = 0;      // 期末现金
     int portfolioValue = 0; // 期末库存估值
     int studyScore = 0;
     int maxAffinity = 0;
     bool failed = false;    // 是否挂科
+    int fixedSeen = 0, randomSeen = 0, npcSeen = 0; // 不同事件数，同一事件重复出现只计一次
     int minMoney = 0;       // 全程最低现金（破产观察）
 };
 

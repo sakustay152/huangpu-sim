@@ -1,0 +1,128 @@
+{
+  
+  
+  
+  "startMoney": 3000,
+  "weeklyExpense": 250,
+  "targetMoney": 50000,
+  "weeks": 18,
+  "teachingWeeks": 16,
+  "midtermWeek": 8,
+  "examStartWeek": 17,
+  "examStudyBonus": 3,
+  "examVarianceRange": 6,
+  "stockIndicatorSkill1": 30,
+  "stockIndicatorSkill2": 60,
+  "maxSlots": 30,
+
+  "studyStart": 40,
+  "studyGain": 3,
+  "studyDecay": 4,
+  "passScore": 60,
+  "warnScore": 50,
+  "scholarshipScore": 85,
+  "scholarship": 1000,
+  "retakeFee": 2000,
+
+  "eventChance": 0.22,
+  "rumorAccuracy": 0.8,
+  "trendAmp": 0.25,
+  "noiseAmp": 0.06,
+  "seasonAmp": 0.35,
+  "marketInflationPerWeek": 0.005,
+  "dailyStockReplenishRatio": 0.20,
+  "stockCapacityMultiplier": 3.0,
+  "bulkDiscountRate": 0.95,
+  "bulkDiscountMinQty": 5,
+
+  "kaoyanDiscount": 0.9,
+  "innerTicketBonus": 1.25,
+  "seniorWorkBonus": 1.2,
+
+  
+  "moveStamina": 5,
+  "moveHours": 1,
+  "studyStamina": 10,
+  "studyHours": 2,
+  "socialStamina": 5,
+  "socialHours": 2,
+  "affinityDecay": 2,
+  "workHours": 8,
+  "tradeHours": 1,
+  "learnStockHours": 2,
+
+  
+  "sleepFullHours": 8,
+  "insomniaChance": 0.10,
+  "insomniaPenaltyHours": 2,
+
+  "rainChance": 0.30,
+  "rainMoveStaminaExtra": 3,
+  "umbrellaRainFactor": 1.5,
+  "faintHospitalFee": 50,
+  "faintMaxStaminaLoss": 15,
+
+  
+  "stockStartPrice": 10,
+  "stockVolMin": 0.008,
+  "stockVolMax": 0.052,
+  "stockFailProb": 0.55,
+  "stockCrashProb": 0.02,
+  "stockCrashDrop": 0.25,
+  "stockBoomProb": 0.02,
+  "stockBoomRise": 0.30,
+  "stockFeeRate": 0.005,
+  "stockLoanWeeklyRate": 0.05,
+  "stockLeverages": [1, 2, 5],
+
+  
+  "stockSkillStart": 5,
+  "stockSkillMax": 100,
+  "stockSkillFactor": 0.003,
+  "stockSkillFailFloor": 0.25,
+  "learnStockStaminaCost": 30,
+  "learnStockGainMin": 6,
+  "learnStockGainMax": 10,
+  "caffeineStamina": 15,
+  "stockBarsKeep": 100,
+  "stockIntraSteps": 6,
+  "stockPriceLimit": 0.10,
+  "stockRegimeVol": [0.55, 1.0, 1.65],
+  "stockSkillInsider": 80,
+  "stockBreakerThreshold": 0.08,
+  "stockBreakerBars": 2,
+  "stockBreakerVolFactor": 0.5,
+  "stockGapChance": 0.25,
+  "stockGapMax": 0.03,
+  "stockDivChance": 0.40,
+  "stockDivMin": 0.005,
+  "stockDivMax": 0.02,
+  "stockCommissionRate": 0.0008,
+  "stockMinFee": 5,
+  "stockStampTax": 0.001,
+  "stockLoanRateX2": 0.03,
+  "stockLoanRateX5": 0.08,
+
+  "staminaMax": 100,
+  "staminaStockCost": 15,
+  "staminaLowThreshold": 30,
+  "staminaLowFailBonus": 0.15,
+
+  "bankruptcyDebt": 3000,
+
+  "jobs": {
+    "canteen": [120, 160],
+    "store": [140, 180],
+    "westgate": [100, 140]
+  },
+
+  
+  "jobNames": {
+    "canteen": "食堂窗口帮工", "store": "教育超市理货",
+    "westgate": "街头发传单", "default": "打零工"
+  },
+  "jobStamina": { "canteen": 20, "store": 15, "westgate": 25, "default": 20 },
+  "lowEnergyPayRate": 0.5,
+  "studyNightBonus": 3,
+  "studyNightStamina": 15
+}

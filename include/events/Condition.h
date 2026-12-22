@@ -1,3 +1,9 @@
+// 功能导读  按配置的条件类型找工厂分支，再进入相应的 test。用周数范围或好感门槛检查等于边界时是否通过。
+// 配套文件  src/events/Condition.cpp
+//
+// D03  昀  分别记录已答和奖励
+// 条件对象读取游戏状态。剧情标记把回答记录与具体奖励分开存放，查询与写入共用一套键名。
+// 自测  婉拒后读档，核对不会再问，也没有折扣。
 #pragma once
 // ============================================================
 // [events/Condition] 触发条件（D 主责的机制；A 集成最小版）
@@ -16,6 +22,7 @@ class GameContext;
 // 周数区间 [min, max]
 class WeekBetween : public ICondition {
 public:
+    // 先记住最小周数和最大周数。例子中分别是 3 和 5。
     WeekBetween(int min, int max) : min_(min), max_(max) {}
     bool test(const GameContext& ctx) const override;
 private:

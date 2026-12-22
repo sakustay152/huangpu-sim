@@ -1,3 +1,9 @@
+// 功能导读  同一个 takeTurn 接口由不同策略实现。找到它们共同使用的 runCommand，就能跟回玩家也会用到的行动流程。
+// 配套文件  src/simulate/BotStrategy.cpp
+//
+// A13  林  让模拟器重复执行同样的行动
+// 不同策略从同一份对局读取可选行动。卖空物品可能改变背包列表，因此先复制待处理清单，再逐件成交。
+// 自测  假设有两种物品，卖完第一种后检查第二种是否仍被处理。
 #pragma once
 // ============================================================
 // [simulate/BotStrategy] headless 策略（组长 A；与 B/C 商定的接口）
@@ -14,6 +20,7 @@ class GameEvent;
 class IChoiceResolver {
 public:
     virtual ~IChoiceResolver() = default;
+    // 这里约定要交回一个整数，代表选中哪一项。
     virtual int chooseChoice(const GameEvent& ev, const GameContext& ctx) const = 0;
 };
 
@@ -22,8 +29,8 @@ public:
     virtual ~BotStrategy() = default;
     virtual std::string name() const = 0;
 
-    // 执行一步：要么免行动点交易（买卖），要么消耗 1 行动点。
-    // 返回本步是否消耗了行动点（模拟器用它判断"卡死"）。
+    // true 表示经 Session 完成了耗时命令。直接买卖返回 false，但成交仍会扣小时。
+    // 模拟循环用连续的 false 次数判断是否需要强制休息。
     virtual bool takeTurn(GameContext& ctx) = 0;
 };
 

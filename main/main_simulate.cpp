@@ -1,3 +1,9 @@
+// 功能导读  命令行参数指定局数、种子和策略。传入 all 时遍历三种策略，再向 SimulationRunner 收集每局结果。
+// 跨文件追踪  F25。按编号在工程内搜索，或打开根目录的「从功能读源码.html」。
+//
+// A14  林  从一次模拟生成整学期记录
+// 给策略相同的一组种子，每局独立初始化。期末汇总现金、背包估值、成绩和不同事件的作答数。
+// 自测  按策略和种子查一行记录，确认现金加背包估值才是这里比较的总资产。
 // ============================================================
 // [main] headless 模拟器入口（组长 A）
 // 用法：
@@ -17,6 +23,7 @@
 #include "simulate/SimulationRunner.h"
 
 int main(int argc, char** argv) {
+    // count 是计划运行的局数，可以通过启动参数改变。
     int count = 200;
     std::uint64_t seed = 42;
     std::string strategy = "all";
@@ -39,6 +46,7 @@ int main(int argc, char** argv) {
         SimulationRunner runner(cfg);
 
         std::vector<std::string> strategies;
+        // F25.01  选择 all 时将三种策略放进列表，分别按指定局数运行，之后合并记录并写入文件。
         if (strategy == "all") strategies = {"trader", "worker", "mixed"};
         else strategies = {strategy};
 

@@ -1,4 +1,13 @@
+// 功能导读  用输入 b 2 max 跟读拆词和整数转换。写错序号如何反馈由 MarketTradeCommand::fromInput 决定。
+// 配套文件  include/util/StringUtils.h
+//
+// A11  林  统一处理文本和数据转换
+// 把读文件、获取字段和清理输入分别放进工具函数。调用者决定哪些缺失值可用默认值，哪些必须拒绝。
+// 自测  试读一段首尾带空格的输入，再找无效数字的处理分支。
 #include "util/StringUtils.h"
+
+#include <cctype>
+#include <charconv>
 
 namespace strutil {
 
@@ -44,6 +53,18 @@ std::string trim(const std::string& s) {
 std::string toLower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+std::optional<int> parseInt(std::string_view text) {
+    // 输入是空的，立即返回“没有结果”。
+    if (text.empty()) return std::nullopt;
+    int value = 0;
+    const char* end = text.data() + text.size();
+    // 尝试从开头读取数字。
+    const auto parsed = std::from_chars(text.data(), end, value);
+    // 若有没读完的文字，也算失败。“12本”的“本”没有被读成数字。
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return std::nullopt;
+    return value;
 }
 
 } // namespace strutil

@@ -1,0 +1,138 @@
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include "actions/Commands.h"
+#include "core/ConfigManager.h"
+#include "core/EventBus.h"
+#include "core/GameContext.h"
+#include "core/Random.h"
+#include "core/Session.h"
+#include "core/WeekSettlement.h"
+#include "economy/Market.h"
+#include "events/EventScheduler.h"
+#include "events/GameEvent.h"
+#include "player/Player.h"
+#include "player/TradeSystem.h"
+#include "story/NpcSystem.h"
+#include "story/StoryFlags.h"
+#include "time/TimeSystem.h"
+#include "ui/SocialMenu.h"
+
+void check(const std::string& question, int actual, int expected) {
+    std::cout << "  " << question << "    实际 " << actual << "    预期 " << expected << "\n";
+    if (actual != expected) throw std::runtime_error(question);
+}
+
+void lessonA(GameContext& game) {
+    std::cout << "\nA 林  成功一定会推进时间吗？\n";
+    game.player->energy().spend(10);
+    game.player->inventory().add("coffee_ticket", 1, 0, 1);
+    const auto coffee = Session::runAction(game, CaffeineCommand());
+    check("喝咖啡成功（1 表示是）", coffee.result.ok, 1);
+    check("喝完咖啡的时钟", game.time->hour(), 8);
+
+    const MarketTradeCommand buy(MarketSide::Buy, "used_book", 1);
+    Session::runAction(game, buy);
+    check("买完一本书的时钟", game.time->hour(), 9);
+    WeekSettlement::skipRemainingDays(game);
+    const auto report = WeekSettlement(game).run();
+    check("周报属于第几周", report.week, 1);
+    check("时钟已到第几周", game.time->week(), 2);
+}
+
+void lessonB(GameContext& game) {
+    std::cout << "\nB 铁  货架上有 24 本，今天就能买 24 本吗？\n";
+    const auto row = game.market->listingAt("dorm", "used_book");
+    check("初始库存", row.stockLeft, 24);
+    check("今天可买", row.quotaLeft, 8);
+    check("列表买价与单独询价之差", row.buyPrice - game.market->buyPrice("dorm", "used_book"), 0);
+    game.market->consumeQuota("dorm", "used_book", 1);
+    check("拿走一本后的库存", game.market->stockLeft("dorm", "used_book"), 23);
+    check("拿走一本后今天还能买", game.market->quotaLeft("dorm", "used_book"), 7);
+}
+
+void lessonC(GameContext& game) {
+    std::cout << "\nC 玺  剩余限额是 7 本，再买 8 本会发生什么？\n";
+    game.trade->buy(game, "used_book", 1);
+    const int cash = game.player->wallet().get();
+    const int hour = game.time->hour();
+    const auto result = game.trade->buy(game, "used_book", 8);
+    check("第二笔是否成交（0 表示否）", result.ok, 0);
+    check("多扣的现金", cash - game.player->wallet().get(), 0);
+    check("多走的小时数", game.time->hour() - hour, 0);
+    check("剩余库存", game.market->stockLeft("dorm", "used_book"), 23);
+    const auto* book = game.player->inventory().find("used_book");
+    check("背包中的书", book ? book->qty : 0, 1);
+}
+
+void lessonD(GameContext& game) {
+    std::cout << "\nD 昀  婉拒帮忙后，还会收到同一个邀请吗？\n";
+    game.locationId = "library";
+    game.npcs->addAffinity("senior", 32);
+    game.player->inventory().add("coffee_ticket", 1, 0, 1);
+    const auto gift = Session::runAction(game, GiftCommand("senior"));
+    check("陈默收礼后的好感", game.npcs->affinity("senior"), 40);
+    check("收到资料柜邀请", gift.event && gift.event->id == "senior_notes", 1);
+    Session::applyChoice(game, *gift.event, 1);
+    check("已经回答", game.flags->hasAnswered("senior_notes"), 1);
+    check("已经拿到折扣", game.flags->has("senior_notes"), 0);
+    check("还能触发同一段故事", game.events->npcStory(game, "senior") != nullptr, 0);
+}
+
+void lessonE(GameContext& game) {
+    std::cout << "\nE 天  选中第四项时，咖啡券已经用了吗？\n";
+    game.locationId = "library";
+    auto& bag = game.player->inventory();
+    bag.add("coffee_ticket", 1, 0, 1);
+    const auto menu = SocialMenu::open(game);
+    check("打开菜单后券还在", bag.find("coffee_ticket") != nullptr, 1);
+    auto gift = menu.choose(4);
+    check("第四项生成了命令", gift != nullptr, 1);
+    check("选中以后券还在", bag.find("coffee_ticket") != nullptr, 1);
+    Session::runAction(game, *gift);
+    check("执行以后券还在", bag.find("coffee_ticket") != nullptr, 0);
+    check("再执行一次是否成功", Session::runAction(game, *gift).result.ok, 0);
+}
+
+void runLesson(const ConfigManager& config, char role) {
+    Random random(42);
+    EventBus bus;
+    GameContext game(config, random, bus);
+    game.initNewGame();
+    switch (role) {
+        case 'A': lessonA(game); break;
+        case 'B': lessonB(game); break;
+        case 'C': lessonC(game); break;
+        case 'D': lessonD(game); break;
+        case 'E': lessonE(game); break;
+        default: throw std::runtime_error("请使用 A 到 E 之间的字母。");
+    }
+}
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+    try {
+        ConfigManager config("data");
+        std::string mode = argc > 1 ? argv[1] : "all";
+        if (mode == "all") {
+            for (char role = 'A'; role <= 'E'; ++role) runLesson(config, role);
+        } else if (mode.size() == 1) {
+            char role = mode.front();
+            if (role >= 'a' && role <= 'e') role -= 'a' - 'A';
+            runLesson(config, role);
+        } else {
+            throw std::runtime_error("支持 A、B、C、D、E 或 all。");
+        }
+        std::cout << "\n以上各步均与预期一致。练习不会改动游戏存档。\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "练习停在这里，请核对参数、上面的数值和 data 目录。\n" << error.what() << "\n";
+        return 1;
+    }
+}

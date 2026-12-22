@@ -19,3 +19,10 @@ tools/device_code.json
 tools/rel_resp.json
 tools/asset_resp.json
 huangpu-sim-v*-win64.zip
+
+# Local builds and Office lock files
+build-vs/
+build-rel/
+~$*
+*.tmp
+.vs/

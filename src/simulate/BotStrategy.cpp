@@ -1,16 +1,22 @@
+// 功能导读  同一个 takeTurn 接口由不同策略实现。找到它们共同使用的 runCommand，就能跟回玩家也会用到的行动流程。
+// 跨文件追踪  F25。按编号在工程内搜索，或打开根目录的「从功能读源码.html」。
+// 配套文件  include/simulate/BotStrategy.h
+//
+// A13  林  让模拟器重复执行同样的行动
+// 不同策略从同一份对局读取可选行动。卖空物品可能改变背包列表，因此先复制待处理清单，再逐件成交。
+// 自测  假设有两种物品，卖完第一种后检查第二种是否仍被处理。
 #include "simulate/BotStrategy.h"
 
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 #include "actions/Commands.h"
 #include "core/ConfigManager.h"
 #include "core/GameContext.h"
 #include "core/IEffect.h"
-#include "core/Random.h"
 #include "core/Session.h"
-#include "core/WeekSettlement.h"
 #include "economy/Market.h"
 #include "events/GameEvent.h"
 #include "player/Inventory.h"
@@ -24,284 +30,200 @@ namespace {
 // 简单解析器：选"估算现金收益最大"的选项（IEffect::estimateMoneyDelta 多态求和）
 class SimResolver : public IChoiceResolver {
 public:
-    int chooseChoice(const GameEvent& ev, const GameContext& ctx) const override {
-        (void)ctx;
+    int chooseChoice(const GameEvent& ev, const GameContext&) const override {
+        // 暂时选第一个答案。C++ 里第一项的编号是 0。
         int best = 0;
         long long bestValue = std::numeric_limits<long long>::min();
+        // 从第一项开始，每次看一个答案。
         for (std::size_t i = 0; i < ev.choices.size(); ++i) {
-            long long v = 0;
-            for (const auto& e : ev.choices[i].effects) v += e->estimateMoneyDelta();
-            if (v > bestValue) {
-                bestValue = v;
+            long long income = 0;
+            for (const auto& effect : ev.choices[i].effects) income += effect->estimateMoneyDelta();
+            // 只有这次估算的钱更多，才换成新答案。等于原来的数就不换。
+            if (income > bestValue) {
+                bestValue = income;
+                // 记住这个答案的位置。
                 best = static_cast<int>(i);
             }
         }
+        // 全看完后交回选中的位置。
         return best;
     }
 };
 
-// 执行一条消耗时间的命令；途中触发的随机事件由 resolver 立即解决
-bool runApCommand(GameContext& ctx, const ICommand& cmd, const IChoiceResolver& resolver) {
-    ActionOutcome out = Session::runAction(ctx, cmd);
-    if (out.event) Session::applyChoice(ctx, *out.event, resolver.chooseChoice(*out.event, ctx));
+// 三个策略共用同一个事件选择器。返回值供模拟循环判断是否连续卡住。
+// F25.05  自动选择出的普通命令也交给 Session。可以与窗口入口比较，看看两者如何复用同一套执行规则。
+bool runCommand(GameContext& ctx, const ICommand& command) {
+    const auto out = Session::runAction(ctx, command);
+    if (out.event) {
+        const int answer = defaultResolver().chooseChoice(*out.event, ctx);
+        Session::applyChoice(ctx, *out.event, answer);
+    }
     return out.result.ok && out.result.consumedTime;
 }
 
-// Bot 社交（v2 选项池版）：从正分池抽一条话题，稳定 +5 好感
-bool botSocialize(GameContext& ctx) {
-    const LocationDef* loc = ctx.config.location(ctx.locationId);
-    if (!loc || loc->npcId.empty()) return false;
-    const SocialPoolDef* pool = ctx.config.socialPool(loc->npcId);
-    if (!pool || pool->positive.empty()) return false;
-    const std::string& text = pool->positive[ctx.rng.next() % pool->positive.size()];
-    ActionOutcome out = Session::runAction(ctx, SocialPickCommand(loc->npcId, text, +5));
-    if (out.event) Session::applyChoice(ctx, *out.event, defaultResolver().chooseChoice(*out.event, ctx));
-    return out.result.ok && out.result.consumedTime;
+// 走路和到达后的行动各占一步。例如人还在食堂，这一步只移动。
+bool actAt(GameContext& ctx, const std::string& place, const ICommand& command) {
+    // 在食堂时，这一步只能先移动到宿舍。下次再轮到电脑，才可以睡觉。
+    if (ctx.locationId != place) return runCommand(ctx, MoveCommand(place));
+    return runCommand(ctx, command);
 }
 
-// 深夜规则：23 点后必须回宿舍睡觉（避免熬过凌晨 2 点昏迷）
-// 注意：周结算由模拟循环统一在周翻转后触发，这里不重复结算
-bool nightSleep(GameContext& ctx, const IChoiceResolver& resolver) {
-    if (ctx.locationId != "dorm") return runApCommand(ctx, MoveCommand("dorm"), resolver);
-    return runApCommand(ctx, SleepCommand(), resolver);
+bool botSocialize(GameContext& ctx, const std::string& npcId) {
+    const auto topic = ctx.npcs->drawTopic(npcId, ctx.rng);
+    for (const auto& choice : topic.choices) {
+        if (choice.delta > 0)
+            return runCommand(ctx, SocialPickCommand(npcId, choice.text, choice.delta, choice.reply));
+    }
+    return false;
 }
 
-// 某商品在各地的最高卖价（及地点 id）
-std::pair<int, std::string> bestSell(GameContext& ctx, const std::string& goodsId) {
-    int best = 0;
-    std::string bestLoc;
-    for (const auto& l : ctx.config.locations()) {
-        int p = ctx.market->sellPrice(l.id, goodsId);
-        if (p > best) {
-            best = p;
-            bestLoc = l.id;
+// 再比较每一摞货的总利润。空字符串表示没有值得专程去卖的货。
+std::string saleDestination(const GameContext& ctx) {
+    int bestProfit = 0;
+    std::string destination;
+    for (const auto& item : ctx.player->inventory().items()) {
+        const auto [price, place] = ctx.trade->bestSale(ctx, item.goodsId);
+        const int profit = (price - static_cast<int>(item.avgCost)) * item.qty;
+        if (profit > bestProfit) {
+            bestProfit = profit;
+            destination = place;
         }
     }
-    return {best, bestLoc};
+    return destination;
 }
 
-// ---------------- 只倒卖：低买高卖，周内周转 ----------------
-class TraderBot : public BotStrategy {
-public:
-    std::string name() const override { return "trader"; }
-    bool takeTurn(GameContext& ctx) override {
-        if (!ctx.time->canAct()) return false;
-        if (ctx.time->hour() >= 23) return nightSleep(ctx, resolver_);
+bool sellOrTravel(GameContext& ctx, const std::string& destination) {
+    if (ctx.locationId != destination) return runCommand(ctx, MoveCommand(destination));
 
-        // 学业底线：期中前把分数拉到 58 以上
-        if (ctx.time->week() >= 5 && ctx.player->studyScore() < 58) {
-            if (ctx.locationId != "library") return runApCommand(ctx, MoveCommand("library"), resolver_);
-            return runApCommand(ctx, StudyCommand(), resolver_);
-        }
-        // 1) 有库存 → 去最优地点卖
-        const auto& items = ctx.player->inventory().items();
-        if (!items.empty()) {
-            const Inventory::Item* bestItem = nullptr;
-            int bestProfit = -1;
-            std::string bestLoc;
-            for (const auto& it : items) {
-                auto [p, loc] = bestSell(ctx, it.goodsId);
-                int profit = (p - static_cast<int>(it.avgCost)) * it.qty;
-                if (profit > bestProfit) {
-                    bestProfit = profit;
-                    bestItem = &it;
-                    bestLoc = loc;
-                }
-            }
-            if (bestItem && bestProfit > 0) {
-                if (ctx.locationId == bestLoc) {
-                    // 就地清仓所有"此地即最优"的货（免行动点）
-                    for (const auto& it : items) {
-                        if (bestSell(ctx, it.goodsId).second != ctx.locationId) continue;
-                        const Inventory::Item* cur = ctx.player->inventory().find(it.goodsId);
-                        if (cur) ctx.trade->sell(ctx, it.goodsId, cur->qty);
-                    }
-                    return false;
-                }
-                return runApCommand(ctx, MoveCommand(bestLoc), resolver_);
-            }
-        }
-
-        // 2) 扫描进货机会：毛利/占格 最大者
-        int bestMargin = -1;
-        std::string bestGoods, bestBuyLoc;
-        for (const auto& g : ctx.config.goods()) {
-            if (!ctx.player->inventory().canFit(1, g.slots)) continue;
-            auto [sellP, sellLoc] = bestSell(ctx, g.id);
-            for (const auto& buyLocId : g.soldAt) {
-                int buyP = ctx.market->buyPrice(buyLocId, g.id);
-                if (ctx.market->quotaLeft(buyLocId, g.id) <= 0) continue;
-                int margin = sellP - buyP;
-                if (margin <= 0) continue;
-                int marginPerSlot = margin / g.slots;
-                if (marginPerSlot > bestMargin) {
-                    bestMargin = marginPerSlot;
-                    bestGoods = g.id;
-                    bestBuyLoc = buyLocId;
-                }
-            }
-        }
-        const GoodsDef* bg = bestGoods.empty() ? nullptr : ctx.config.goods(bestGoods);
-        if (bg) {
-            int buyP = ctx.market->buyPrice(bestBuyLoc, bestGoods);
-            auto [sellP, sellLoc] = bestSell(ctx, bestGoods);
-            double ratio = buyP > 0 ? static_cast<double>(sellP - buyP) / buyP : 0.0;
-            if (ratio > 0.12 && sellLoc != bestBuyLoc) { // 12% 毛利才出手，防止无意义倒手
-                if (ctx.locationId == bestBuyLoc) {
-                    int affordable = buyP > 0 ? ctx.player->wallet().get() / buyP : 0;
-                    int fit = ctx.player->inventory().freeSlots() / bg->slots;
-                    int qty = std::min({ctx.market->quotaLeft(bestBuyLoc, bestGoods), affordable, fit});
-                    if (qty > 0) {
-                        ctx.trade->buy(ctx, bestGoods, qty);
-                        return false;
-                    }
-                }
-                return runApCommand(ctx, MoveCommand(bestBuyLoc), resolver_);
-            }
-        }
-
-        // 3) 兜底：打工
-        return runApCommand(ctx, WorkCommand(), resolver_);
+    // 卖完一摞会从背包删掉它。遍历副本，下一摞才不会被跳过。
+    const auto items = ctx.player->inventory().items();
+    for (const auto& item : items) {
+        if (ctx.trade->bestSale(ctx, item.goodsId).place == destination)
+            ctx.trade->sell(ctx, item.goodsId, item.qty);
     }
+    return false; // 直接成交已扣游戏时间，模拟循环沿用原来的直接交易标记。
+}
 
-private:
-    SimResolver resolver_;
+enum class Style { Trader, Mixed };
+
+struct BuyPlan {
+    const GoodsDef* goods = nullptr;
+    std::string place;
+    int price = 0;
+    int profitPerSlot = -1;
+    bool worthBuying = false;
+    bool hasOpportunity = false; // 混合策略决定是否先聊天时，关心任意一笔达标的交易。
 };
 
-// ---------------- 只打工：稳定但天花板低（验证"单一策略不优"） ----------------
+BuyPlan planPurchase(const GameContext& ctx, Style style) {
+    BuyPlan best;
+    const bool mixed = style == Style::Mixed;
+    const double threshold = mixed ? 0.13 : 0.12;
+    for (const auto& goods : ctx.config.goods()) {
+        if (!ctx.player->inventory().canFit(1, goods.slots)) continue;
+        const auto [sellPrice, sellPlace] = ctx.trade->bestSale(ctx, goods.id);
+        for (const auto& place : goods.soldAt) {
+            if (ctx.market->quotaLeft(place, goods.id) <= 0) continue;
+            const int price = ctx.trade->buyUnitPrice(ctx, place, goods.id);
+            const int profit = sellPrice - price;
+            const bool differentPlace = !sellPlace.empty() && place != sellPlace;
+            const bool qualifies = differentPlace && price > 0 &&
+                                   static_cast<double>(profit) / price > threshold;
+            if (qualifies) best.hasOpportunity = true;
+
+            // 混合策略先排除原地倒手。倒卖策略先排名，再检查最优项能否跨地点卖。
+            if (mixed && (!differentPlace || sellPlace == "?")) continue;
+            if (!mixed && profit <= 0) continue;
+            const int perSlot = profit / goods.slots;
+            if (perSlot <= best.profitPerSlot) continue;
+            best.goods = &goods;
+            best.place = place;
+            best.price = price;
+            best.profitPerSlot = perSlot;
+            best.worthBuying = qualifies;
+        }
+    }
+    return best;
+}
+
+bool buyOrWork(GameContext& ctx, const BuyPlan& plan) {
+    if (!plan.worthBuying) return runCommand(ctx, WorkCommand());
+    if (ctx.locationId != plan.place) return runCommand(ctx, MoveCommand(plan.place));
+
+    // 预算、背包和限购同时约束数量，取最小值。这里按单件原价预留预算。
+    const int affordable = ctx.player->wallet().get() / plan.price;
+    const int fit = ctx.player->inventory().freeSlots() / plan.goods->slots;
+    const int left = ctx.market->quotaLeft(plan.place, plan.goods->id);
+    // 只能付 4 件的钱，背包放得下 3 件，商店只卖 2 件。min 取最小的数，计划买 2 件。
+    const int quantity = std::min({left, affordable, fit});
+    if (quantity > 0) ctx.trade->buy(ctx, plan.goods->id, quantity);
+    return false;
+}
+
+// 打工和混合策略都在第 6 周开始检查本周是否学过，目标分数不同。
+bool needsStudy(const GameContext& ctx, int minimum, int weeklyTarget) {
+    const int score = ctx.player->studyScore();
+    if (score < minimum) return true;
+    return ctx.time->week() >= 6 && !ctx.time->studiedThisWeek() && score < weeklyTarget;
+}
+
 class WorkerBot : public BotStrategy {
 public:
     std::string name() const override { return "worker"; }
     bool takeTurn(GameContext& ctx) override {
         if (!ctx.time->canAct()) return false;
-        if (ctx.time->hour() >= 23) return nightSleep(ctx, resolver_);
-        // 学业及格线策略（保住 60 分即可，不为奖学金浪费行动点）
-        if (ctx.player->studyScore() < 62 ||
-            (ctx.time->week() >= 6 && !ctx.time->studiedThisWeek() && ctx.player->studyScore() < 70)) {
-            if (ctx.locationId != "library") return runApCommand(ctx, MoveCommand("library"), resolver_);
-            return runApCommand(ctx, StudyCommand(), resolver_);
-        }
-        // 其余时间打工
-        return runApCommand(ctx, WorkCommand(), resolver_);
+        // 现在看打工策略。到 23 点，电脑想在宿舍睡觉。先找 actAt 这个名字。
+        if (ctx.time->hour() >= 23) return actAt(ctx, "dorm", SleepCommand());
+        if (needsStudy(ctx, 62, 70)) return actAt(ctx, "library", StudyCommand());
+        return runCommand(ctx, WorkCommand());
     }
-
-private:
-    SimResolver resolver_;
 };
 
-// ---------------- 混合：打工攒本 + 高毛利倒卖 + 兼顾学业 ----------------
+class TraderBot : public BotStrategy {
+public:
+    std::string name() const override { return "trader"; }
+    bool takeTurn(GameContext& ctx) override {
+        if (!ctx.time->canAct()) return false;
+        if (ctx.time->hour() >= 23) return actAt(ctx, "dorm", SleepCommand());
+        if (ctx.time->week() >= 5 && ctx.player->studyScore() < 58)
+            return actAt(ctx, "library", StudyCommand());
+
+        const auto destination = saleDestination(ctx);
+        // 换成倒卖策略。找到了值得去的卖货地点，就调用 sellOrTravel。
+        if (!destination.empty()) return sellOrTravel(ctx, destination);
+        return buyOrWork(ctx, planPurchase(ctx, Style::Trader));
+    }
+};
+
+// A14  林  从一次模拟生成整学期记录
+// 给策略相同的一组种子，每局独立初始化。期末汇总现金、背包估值、成绩和不同事件的作答数。
+// 自测  按策略和种子查一行记录，确认现金加背包估值才是这里比较的总资产。
 class MixedBot : public BotStrategy {
 public:
     std::string name() const override { return "mixed"; }
     bool takeTurn(GameContext& ctx) override {
+        // 混合策略先检查能不能行动。不能就交回 false。
         if (!ctx.time->canAct()) return false;
-        if (ctx.time->hour() >= 23) return nightSleep(ctx, resolver_);
+        // 已经到 23 点就先回宿舍。人在宿舍时，才会直接睡觉。
+        if (ctx.time->hour() >= 23) return actAt(ctx, "dorm", SleepCommand());
+        if (needsStudy(ctx, 70, 74)) return actAt(ctx, "library", StudyCommand());
 
-        // 学业：稳在及格线上方（不冲奖学金——行动点拿去经营更划算）
-        if (ctx.player->studyScore() < 70 ||
-            (ctx.time->week() >= 6 && !ctx.time->studiedThisWeek() && ctx.player->studyScore() < 74)) {
-            if (ctx.locationId != "library") return runApCommand(ctx, MoveCommand("library"), resolver_);
-            return runApCommand(ctx, StudyCommand(), resolver_);
+        const auto destination = saleDestination(ctx);
+        // 和倒卖策略一样，先看背包里有没有值得卖的货。两种策略都调用 sellOrTravel。
+        if (!destination.empty()) return sellOrTravel(ctx, destination);
+
+        // 好感低于 60 优先找朋友。60 到 79 之间，没遇到好买卖才聊天。
+        const auto plan = planPurchase(ctx, Style::Mixed);
+        const int affinity = ctx.npcs->maxAffinity();
+        const auto* here = ctx.config.location(ctx.locationId);
+        // 好感是 55，先找朋友。好感是 70，要看有没有合适的买卖。好感达到 80，跳过这段。
+        if (affinity < 60 || (affinity < 80 && !plan.hasOpportunity)) {
+            if (here && !here->npcId.empty()) return botSocialize(ctx, here->npcId);
+            if (affinity < 60) return runCommand(ctx, MoveCommand("dorm"));
         }
-
-        // 清仓（同 TraderBot）
-        const auto& items = ctx.player->inventory().items();
-        if (!items.empty()) {
-            std::string bestLoc;
-            int bestProfit = -1;
-            for (const auto& it : items) {
-                auto [p, loc] = bestSell(ctx, it.goodsId);
-                int profit = (p - static_cast<int>(it.avgCost)) * it.qty;
-                if (profit > bestProfit) {
-                    bestProfit = profit;
-                    bestLoc = loc;
-                }
-            }
-            if (bestProfit > 0) {
-                if (ctx.locationId == bestLoc) {
-                    for (const auto& it : items) {
-                        if (bestSell(ctx, it.goodsId).second != ctx.locationId) continue;
-                        const Inventory::Item* cur = ctx.player->inventory().find(it.goodsId);
-                        if (cur) ctx.trade->sell(ctx, it.goodsId, cur->qty);
-                    }
-                    return false;
-                }
-                return runApCommand(ctx, MoveCommand(bestLoc), resolver_);
-            }
-        }
-
-        // 社交底线：好结局需要一位好友（好感 ≥60），空闲时维护到 80
-        bool urgentSocial = ctx.npcs->maxAffinity() < 60;
-        bool casualSocial = ctx.npcs->maxAffinity() < 80;
-        if (urgentSocial || casualSocial) {
-            const LocationDef* loc = ctx.config.location(ctx.locationId);
-            bool npcHere = loc && !loc->npcId.empty();
-            if (npcHere && (urgentSocial || !hasGoodBuyOpportunity(ctx)))
-                return botSocialize(ctx);
-            if (urgentSocial) return runApCommand(ctx, MoveCommand("dorm"), resolver_);
-        }
-
-        // 本金少先打工攒本
-        if (ctx.player->wallet().get() < 1200) return runApCommand(ctx, WorkCommand(), resolver_);
-
-        // 高毛利才进货（13% 门槛，比纯倒卖略保守）
-        int bestMargin = -1;
-        std::string bestGoods, bestBuyLoc;
-        for (const auto& g : ctx.config.goods()) {
-            if (!ctx.player->inventory().canFit(1, g.slots)) continue;
-            auto [sellP, sellLoc] = bestSell(ctx, g.id);
-            if (sellLoc.empty() || sellLoc == "?") continue;
-            for (const auto& buyLocId : g.soldAt) {
-                if (buyLocId == sellLoc) continue; // 混合策略不原地倒手
-                int buyP = ctx.market->buyPrice(buyLocId, g.id);
-                if (ctx.market->quotaLeft(buyLocId, g.id) <= 0) continue;
-                int marginPerSlot = (sellP - buyP) / g.slots;
-                if (marginPerSlot > bestMargin) {
-                    bestMargin = marginPerSlot;
-                    bestGoods = g.id;
-                    bestBuyLoc = buyLocId;
-                }
-            }
-        }
-        const GoodsDef* bg = bestGoods.empty() ? nullptr : ctx.config.goods(bestGoods);
-        if (bg) {
-            int buyP = ctx.market->buyPrice(bestBuyLoc, bestGoods);
-            auto [sellP, sellLoc] = bestSell(ctx, bestGoods);
-            double ratio = buyP > 0 ? static_cast<double>(sellP - buyP) / buyP : 0.0;
-            if (ratio > 0.13) {
-                if (ctx.locationId == bestBuyLoc) {
-                    int affordable = buyP > 0 ? ctx.player->wallet().get() / buyP : 0;
-                    int fit = ctx.player->inventory().freeSlots() / bg->slots;
-                    int qty = std::min({ctx.market->quotaLeft(bestBuyLoc, bestGoods), affordable, fit});
-                    if (qty > 0) {
-                        ctx.trade->buy(ctx, bestGoods, qty);
-                        return false;
-                    }
-                }
-                return runApCommand(ctx, MoveCommand(bestBuyLoc), resolver_);
-            }
-        }
-        return runApCommand(ctx, WorkCommand(), resolver_);
-    }
-
-private:
-    SimResolver resolver_;
-
-    // 是否存在值得出手的进货机会（毛利 ≥13%）
-    bool hasGoodBuyOpportunity(GameContext& ctx) const {
-        for (const auto& g : ctx.config.goods()) {
-            if (!ctx.player->inventory().canFit(1, g.slots)) continue;
-            auto [sellP, sellLoc] = bestSell(ctx, g.id);
-            if (sellLoc.empty()) continue;
-            for (const auto& buyLocId : g.soldAt) {
-                if (buyLocId == sellLoc) continue;
-                int buyP = ctx.market->buyPrice(buyLocId, g.id);
-                if (buyP > 0 && ctx.market->quotaLeft(buyLocId, g.id) > 0 &&
-                    static_cast<double>(sellP - buyP) / buyP > 0.13)
-                    return true;
-            }
-        }
-        return false;
+        if (ctx.player->wallet().get() < 1200) return runCommand(ctx, WorkCommand());
+        // 把进货计划交给 buyOrWork。和倒卖策略共用同一段购买代码。
+        return buyOrWork(ctx, plan);
     }
 };
 

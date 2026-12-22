@@ -1,3 +1,9 @@
+// 功能导读  按配置的条件类型找工厂分支，再进入相应的 test。用周数范围或好感门槛检查等于边界时是否通过。
+// 配套文件  include/events/Condition.h
+//
+// D03  昀  分别记录已答和奖励
+// 条件对象读取游戏状态。剧情标记把回答记录与具体奖励分开存放，查询与写入共用一套键名。
+// 自测  婉拒后读档，核对不会再问，也没有折扣。
 #include "events/Condition.h"
 
 #include <stdexcept>
@@ -12,7 +18,9 @@
 #include "util/JsonUtil.h"
 
 bool WeekBetween::test(const GameContext& ctx) const {
+    // 从游戏里读出当前是第几周，暂时叫 w。
     int w = ctx.time->week();
+    // 左半边要求至少第 3 周，右半边要求最多第 5 周。两边都允许相等。
     return w >= min_ && w <= max_;
 }
 

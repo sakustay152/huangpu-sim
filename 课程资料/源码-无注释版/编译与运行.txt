@@ -1,0 +1,27 @@
+﻿《黄埔江上又一人》校园浮生录    编译和验证
+
+第一次用
+只想做练习时，使用课程提交版的“五人练习”或完整版的“课程答辩材料 / 答辩演示版”。在这些文件夹中，双击 learn.bat 即可，不需要安装 Visual Studio。
+两份工程玩法一致。详注版适合阅读和跟着做，无注释版适合关掉提示复述。同一个函数在两份源码里的行号不同，分角色源码手册可直接切换。第三方库保留许可原文。
+
+要改代码
+在 Windows x64 上安装 Visual Studio 的“使用 C++ 的桌面开发”组件。在解压后的工程根目录打开命令提示符，任选一种方式。
+1. 直接运行 build.bat。程序生成在 build 目录。编译通过后运行 learn.bat 或 build\huangpu_gui.exe。
+2. 如已安装 CMake 并能在命令行调用它，运行 build-vs.bat。生成的程序在 build-vs\Release 目录。可再运行 ctest --test-dir build-vs -C Release --output-on-failure 检查四组测试。
+每次改完源码，重新运行所选的构建脚本。learn.bat 先找同目录的练习程序，然后找 build，最后找 build-vs\Release。若混用两种构建目录，可直接进入新编译的输出目录执行 huangpu_learn.exe all。
+游戏只有 Win32 主窗口，另含模拟器、分工练习与测试。运行 run_demo.bat 启动游戏。
+
+如何自己复测
+在生成的程序目录中打开命令提示符，保留旁边的 data 文件夹。下列每行都是一条独立命令。
+huangpu_learn.exe all
+huangpu_tests.exe
+huangpu_economy_tests.exe
+huangpu_social_tests.exe
+huangpu_gui.exe --selftest
+huangpu_simulate.exe --seed 42 --simulate 1000 --strategy all --out results.csv
+
+怎样找文件
+tests/learn_by_role.cpp 是五组小实验。先按字母找 lessonA、lessonB、lessonC、lessonD 或 lessonE。
+include 中的 .h 文件说明对象能做什么，src 中的 .cpp 文件说明如何做到。
+main 放窗口、画布、图表、声音和模拟器，tests 放练习及回归测试。data 放配置和素材。third_party 放第三方库。
+本目录的 docs/五人练习导读.md 已按无注释版标出练习入口和每个判断的位置。
